@@ -31,7 +31,7 @@
 //!
 //! - [`HttpRequest`] / [`HttpResponse`] 默认 [`Debug`] **脱敏**（URL 仅 origin、敏感 header、body 长度）
 //! - [`ReqwestHttpDriver::new`]：30s 总超时 + 16 MiB 请求/响应体上限
-//! - [`TungsteniteWsConnector::new`]：30s 连接超时 + 4 MiB 单帧上限
+//! - `TungsteniteWsConnector::new`（`ws` feature，默认启用）：30s 连接超时 + 4 MiB 单帧上限
 //! - 超限 → [`TransportError::PayloadTooLarge`]（fail-closed）
 //! - TLS：[`TlsConfig`] / [`TlsMode`]；池：[`HttpClientPool`]；代理：[`ProxyConfig`]（Debug 脱敏）
 //!
@@ -71,11 +71,13 @@ mod http;
 mod pool;
 mod proxy;
 mod tls;
+#[cfg(feature = "ws")]
 mod ws;
-pub use http::ReqwestHttpDriver;
+pub use http::{HttpDriverConfig, RedirectPolicy, ReqwestHttpDriver};
 pub use pool::{HttpClientLease, HttpClientPool, PoolConfig, SharedHttpClientPool};
 pub use proxy::{build_reqwest_proxy, ProxyConfig};
 pub use tls::{TlsConfig, TlsMode};
+#[cfg(feature = "ws")]
 pub use ws::TungsteniteWsConnector;
 
 // ---------------------------------------------------------------------------
@@ -209,6 +211,53 @@ impl fmt::Debug for HttpResponse {
     }
 }
 
+/// 带响应头与 429/503 `Retry-After` 元数据的传输无关 HTTP 响应。
+///
+/// 独立于 [`HttpResponse`] 存在以保证既有结构体字面量 100% 向后兼容。
+/// 默认 [`Debug`] 对敏感响应头脱敏，且仅打印 body 字节长度。
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpDetailedResponse {
+    /// HTTP 状态码。
+    pub status: u16,
+    /// 响应头（保留名称与值；非 UTF-8 值会被跳过）。
+    pub headers: Vec<(String, String)>,
+    /// 响应体。
+    pub body: Bytes,
+    /// HTTP 429 或 503 携带有效 `Retry-After`（非负整数秒或 HTTP-date）时的建议等待时长。
+    pub retry_after: Option<Duration>,
+}
+
+impl HttpDetailedResponse {
+    /// 按大小写无关方式读取首个同名响应头值。
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// 转换为仅包含 `status` 与 `body` 的 [`HttpResponse`]。
+    #[must_use]
+    pub fn into_response(self) -> HttpResponse {
+        HttpResponse {
+            status: self.status,
+            body: self.body,
+        }
+    }
+}
+
+impl fmt::Debug for HttpDetailedResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpDetailedResponse")
+            .field("status", &self.status)
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("body", &BodyDebug(Some(self.body.len())))
+            .field("retry_after", &self.retry_after)
+            .finish()
+    }
+}
+
 /// Debug 辅助：body 仅长度。
 struct BodyDebug(Option<usize>);
 
@@ -300,16 +349,36 @@ pub trait HttpDriver: Send + Sync {
     /// - 其他 4xx/5xx → [`Ok`]`(`[`HttpResponse`]`)`
     /// - 体超限 → [`TransportError::PayloadTooLarge`]
     async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError>;
+
+    /// 执行一次 HTTP 请求并返回响应头及 503 `Retry-After` 解析结果。
+    ///
+    /// - HTTP 429 → [`TransportError::RateLimited`]（delay-seconds / HTTP-date）
+    /// - HTTP 503 → [`Ok`]`(`[`HttpDetailedResponse`]`)`，其中 `retry_after` 解析自 `Retry-After` 头
+    /// - 其他状态码 → [`Ok`]`(`[`HttpDetailedResponse`]`)`，附带响应头
+    ///
+    /// 默认实现回退到 [`Self::execute`]，保证既有自定义 `HttpDriver` 100% 源码兼容。
+    async fn execute_detailed(
+        &self,
+        request: HttpRequest,
+    ) -> Result<HttpDetailedResponse, TransportError> {
+        let response = self.execute(request).await?;
+        Ok(HttpDetailedResponse {
+            status: response.status,
+            headers: Vec::new(),
+            body: response.body,
+            retry_after: None,
+        })
+    }
 }
 
 /// 按 RFC 9110 解析 `Retry-After` 的 delay-seconds 或 HTTP-date。
 ///
-/// 显式传入 `now` 以便调用方和测试获得确定性结果；过去日期钳制为零。
+/// 显式传入 `now` 以便调用方和测试获得确定性结果；过去日期钳制为零，非法输入返回 `None`。
 #[must_use]
 pub fn parse_retry_after_at(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return value.parse::<u64>().ok().map(Duration::from_secs);
     }
     httpdate::parse_http_date(value)
         .ok()
@@ -356,6 +425,9 @@ pub const DEFAULT_MAX_RESPONSE_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 /// 默认 HTTP 请求体上限（16 MiB）。
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// 默认最大 HTTP 重定向跟随次数（与 reqwest 默认一致）。
+pub const DEFAULT_MAX_REDIRECTS: usize = 10;
 
 /// `TungsteniteWsConnector::new` 默认连接超时。
 pub const DEFAULT_WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -441,6 +513,7 @@ impl HttpDriver for MockHttpTransport {
 mod builder_tests {
     use super::*;
     use crate::http::{classify_reqwest_timeout, map_client_build_error, map_reqwest_error};
+    #[cfg(feature = "ws")]
     use crate::ws::map_tungstenite_error;
     use std::io::Write;
 
@@ -542,6 +615,7 @@ mod builder_tests {
         assert!(classify_reqwest_timeout(false, true).is_none());
     }
 
+    #[cfg(feature = "ws")]
     #[test]
     fn private_tungstenite_mapper_covers_error_variants() {
         use tokio_tungstenite::tungstenite::error::{Error, ProtocolError, UrlError};

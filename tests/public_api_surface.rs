@@ -7,10 +7,9 @@
 //! transportx 公开面：错误、Mock、Reqwest 构造、Tungstenite connector。
 
 use bytes::Bytes;
-use transportx::{
-    HttpDriver, HttpRequest, MockHttpTransport, ReqwestHttpDriver, TransportError,
-    TungsteniteWsConnector,
-};
+#[cfg(feature = "ws")]
+use transportx::TungsteniteWsConnector;
+use transportx::{HttpDriver, HttpRequest, MockHttpTransport, ReqwestHttpDriver, TransportError};
 
 #[tokio::test]
 async fn mock_http_get_post_and_miss() {
@@ -76,8 +75,11 @@ fn drivers_construct() {
     let d = ReqwestHttpDriver::new().expect("reqwest");
     let _ = ReqwestHttpDriver::with_timeout(None).expect("timeout none");
     let _ = format!("{d:?}");
-    let ws = TungsteniteWsConnector::new();
-    let _ = format!("{ws:?}");
+    #[cfg(feature = "ws")]
+    {
+        let ws = TungsteniteWsConnector::new();
+        let _ = format!("{ws:?}");
+    }
 }
 
 /// 对抗审查 Top10 #3 修复面：`PoolExhausted` 变体的 Display 与

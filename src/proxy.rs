@@ -56,7 +56,33 @@ impl fmt::Debug for ProxyConfig {
 }
 
 /// 将 [`ProxyConfig`] 转为 reqwest `Proxy`。
+///
+/// 支持 `http://` 与 `https://`；启用 `socks` feature 时额外支持 `socks5://` 与 `socks5h://`。
+/// 未启用 `socks` feature 时传入 `socks5://` / `socks5h://` 会返回
+/// [`crate::TransportError::ProtocolViolation`]。
 pub fn build_reqwest_proxy(cfg: &ProxyConfig) -> Result<reqwest::Proxy, crate::TransportError> {
+    let parsed = reqwest::Url::parse(&cfg.url)
+        .map_err(|e| crate::TransportError::ProtocolViolation(format!("invalid proxy url: {e}")))?;
+    if parsed.cannot_be_a_base() || parsed.host().is_none() {
+        return Err(crate::TransportError::ProtocolViolation(
+            "invalid proxy url: missing host".into(),
+        ));
+    }
+    match parsed.scheme() {
+        "http" | "https" => {}
+        "socks5" | "socks5h" => {
+            #[cfg(not(feature = "socks"))]
+            return Err(crate::TransportError::ProtocolViolation(format!(
+                "proxy scheme `{}` requires the `socks` feature",
+                parsed.scheme()
+            )));
+        }
+        other => {
+            return Err(crate::TransportError::ProtocolViolation(format!(
+                "unsupported proxy scheme `{other}`"
+            )));
+        }
+    }
     let mut proxy = reqwest::Proxy::all(&cfg.url)
         .map_err(|e| crate::TransportError::ProtocolViolation(format!("invalid proxy url: {e}")))?;
     if let (Some(u), Some(p)) = (&cfg.username, &cfg.password) {

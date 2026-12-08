@@ -23,21 +23,27 @@
 //! // TDD-PROBE: is_sensitive_header_name | 变异：判定改为大小写敏感 | 红=sensitive_header_names_are_case_insensitive | 绿=sensitive_header_names_are_case_insensitive
 //! // TDD-PROBE: MockHttpTransport::set_get | 变异：set_get 与 set_post 落入同一张表 | 红=mock_set_get_is_isolated_from_post | 绿=mock_set_get_is_isolated_from_post
 
+#[cfg(feature = "ws")]
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
+#[cfg(feature = "ws")]
 use futures_util::{SinkExt, StreamExt};
+#[cfg(feature = "ws")]
 use tokio::net::TcpListener;
+#[cfg(feature = "ws")]
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 use transportx::{
     is_sensitive_header_name, parse_retry_after_at, HttpClientPool, HttpDriver, HttpRequest,
-    MockHttpTransport, PoolConfig, ReqwestHttpDriver, TransportError, TungsteniteWsConnector,
-    WsConnector, DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES,
-    DEFAULT_REQUEST_TIMEOUT,
+    MockHttpTransport, PoolConfig, ReqwestHttpDriver, TransportError,
+    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
 };
+#[cfg(feature = "ws")]
+use transportx::{TungsteniteWsConnector, WsConnector};
 
 /// 启动 loopback WebSocket 对端：先发 Ping + 文本，收到二进制后原样回显并关闭。
+#[cfg(feature = "ws")]
 async fn spawn_ws_peer() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -99,6 +105,7 @@ async fn http_driver_execute_returns_response_and_rejects_unknown() {
 }
 
 /// `WsConnector::connect`：loopback 建连成功；非法 URL 拒绝为 `ProtocolViolation`。
+#[cfg(feature = "ws")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ws_connector_connect_establishes_connection() {
     let addr = spawn_ws_peer().await;
@@ -121,6 +128,7 @@ async fn ws_connector_connect_establishes_connection() {
 }
 
 /// `WsConnection::next_frame`：跳过 Ping/Pong 控制帧，交付首个应用帧。
+#[cfg(feature = "ws")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ws_connection_next_frame_skips_control_frames() {
     let addr = spawn_ws_peer().await;
@@ -138,6 +146,7 @@ async fn ws_connection_next_frame_skips_control_frames() {
 }
 
 /// `WsConnection::send_frame`：发送的二进制帧确实到达对端（对端回显）。
+#[cfg(feature = "ws")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ws_connection_send_frame_reaches_peer() {
     let addr = spawn_ws_peer().await;
