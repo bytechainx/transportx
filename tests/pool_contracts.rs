@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! `HttpClientPool` 公共配置与 RAII lease 合同。
 

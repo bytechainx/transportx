@@ -122,6 +122,10 @@ impl HttpDriverConfig {
 
     /// 控制是否忽略进程环境代理（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`）。
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "公开 builder 开关 API，保持单 bool 形参语义清晰"
+    )]
     pub fn with_ignore_env_proxy(mut self, ignore_env_proxy: bool) -> Self {
         self.ignore_env_proxy = ignore_env_proxy;
         self
@@ -156,6 +160,10 @@ impl fmt::Debug for ReqwestHttpDriver {
 
 impl ReqwestHttpDriver {
     /// 构建驱动：默认 **30s** 总超时 + 16 MiB 请求/响应体上限。
+    ///
+    /// # Errors
+    ///
+    /// 当底层 `reqwest::Client` 构建失败时返回 [`TransportError`]。
     pub fn new() -> Result<Self, TransportError> {
         Self::with_timeout(Some(DEFAULT_REQUEST_TIMEOUT))
     }
@@ -163,6 +171,10 @@ impl ReqwestHttpDriver {
     /// 构建驱动：可选总超时；体上限仍为默认 16 MiB。
     ///
     /// `timeout = None` 表示**显式**关闭超时（测试/特殊路径）；生产请优先 [`Self::new`]。
+    ///
+    /// # Errors
+    ///
+    /// 当底层 `reqwest::Client` 构建失败时返回 [`TransportError`]。
     pub fn with_timeout(timeout: Option<Duration>) -> Result<Self, TransportError> {
         Self::with_limits(
             timeout,
@@ -174,6 +186,10 @@ impl ReqwestHttpDriver {
     /// 完整限制构造。
     ///
     /// - `max_*_bytes == 0`：关闭对应体上限（仅测试逃生口）。
+    ///
+    /// # Errors
+    ///
+    /// 当底层 `reqwest::Client` 构建失败时返回 [`TransportError`]。
     pub fn with_limits(
         timeout: Option<Duration>,
         max_response_body_bytes: usize,
@@ -189,6 +205,10 @@ impl ReqwestHttpDriver {
     }
 
     /// 带 TLS 配置。
+    ///
+    /// # Errors
+    ///
+    /// 当 TLS 配置不合法、自定义 CA 读取/解析失败或客户端构建失败时返回 [`TransportError`]。
     pub fn with_tls(tls: TlsConfig) -> Result<Self, TransportError> {
         Self::builder(
             Some(DEFAULT_REQUEST_TIMEOUT),
@@ -200,6 +220,10 @@ impl ReqwestHttpDriver {
     }
 
     /// 带代理配置。
+    ///
+    /// # Errors
+    ///
+    /// 当代理 URL 不合法或客户端构建失败时返回 [`TransportError`]。
     pub fn with_proxy(proxy: ProxyConfig) -> Result<Self, TransportError> {
         Self::builder(
             Some(DEFAULT_REQUEST_TIMEOUT),
@@ -211,6 +235,10 @@ impl ReqwestHttpDriver {
     }
 
     /// 完整构造：超时 / 体限 / TLS / 代理。
+    ///
+    /// # Errors
+    ///
+    /// 当 TLS 或代理配置无效、读取自定义 CA 失败或构建底层 `reqwest::Client` 失败时返回 [`TransportError`]。
     pub fn builder(
         timeout: Option<Duration>,
         max_response_body_bytes: usize,
@@ -229,6 +257,10 @@ impl ReqwestHttpDriver {
     }
 
     /// 从 [`HttpDriverConfig`] 构造驱动（支持独立连接超时、重定向策略与 `.no_proxy()` 隔离）。
+    ///
+    /// # Errors
+    ///
+    /// 当 TLS 或代理配置无效、读取自定义 CA 失败或构建底层 `reqwest::Client` 失败时返回 [`TransportError`]。
     pub fn from_config(config: HttpDriverConfig) -> Result<Self, TransportError> {
         let mut builder = Client::builder();
         if let Some(timeout) = config.timeout {
@@ -384,16 +416,27 @@ fn extract_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration>
         .and_then(|value| parse_retry_after_at(value, now))
 }
 
-/// ClientBuilder::build 失败映射（构建期错误统一为 Io）。
+/// `ClientBuilder::build` 失败映射（构建期错误统一为 Io）。
 pub(crate) fn map_client_build_error(error: reqwest::Error) -> TransportError {
     TransportError::Io(Box::new(error))
+}
+
+/// `reqwest::Error` 超时分类标志，避免函数签名使用裸 `bool` 参数。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReqwestErrorFlags {
+    pub(crate) is_timeout: bool,
+    pub(crate) is_connect: bool,
 }
 
 /// 将 reqwest 错误映射为 [`TransportError`]。
 ///
 /// 仅在 crate 内复用，保持构建请求、执行请求和读取响应的映射一致。
 pub(crate) fn map_reqwest_error(error: reqwest::Error) -> TransportError {
-    if let Some(timeout) = classify_reqwest_timeout(error.is_timeout(), error.is_connect()) {
+    let flags = ReqwestErrorFlags {
+        is_timeout: error.is_timeout(),
+        is_connect: error.is_connect(),
+    };
+    if let Some(timeout) = classify_reqwest_timeout(flags) {
         timeout
     } else if error.is_builder() {
         TransportError::ProtocolViolation(error.to_string())
@@ -402,13 +445,10 @@ pub(crate) fn map_reqwest_error(error: reqwest::Error) -> TransportError {
     }
 }
 
-pub(crate) fn classify_reqwest_timeout(
-    is_timeout: bool,
-    is_connect: bool,
-) -> Option<TransportError> {
-    if !is_timeout {
+pub(crate) fn classify_reqwest_timeout(flags: ReqwestErrorFlags) -> Option<TransportError> {
+    if !flags.is_timeout {
         None
-    } else if is_connect {
+    } else if flags.is_connect {
         Some(TransportError::ConnectTimeout)
     } else {
         Some(TransportError::ReadTimeout)

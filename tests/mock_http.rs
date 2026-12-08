@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! `MockHttpTransport` 与 `HttpDriver` 行为测试（纯内存，无网络）。
 
@@ -130,7 +131,7 @@ fn transport_error_keeps_reconnect_semantics() {
         .contains("bad"));
     assert!(TransportError::Io(Box::new(std::io::Error::other("x")))
         .to_string()
-        .contains("x"));
+        .contains('x'));
 }
 
 #[test]

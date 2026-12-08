@@ -60,6 +60,10 @@ impl fmt::Debug for ProxyConfig {
 /// 支持 `http://` 与 `https://`；启用 `socks` feature 时额外支持 `socks5://` 与 `socks5h://`。
 /// 未启用 `socks` feature 时传入 `socks5://` / `socks5h://` 会返回
 /// [`crate::TransportError::ProtocolViolation`]。
+///
+/// # Errors
+///
+/// 当代理 URL 不合法、未启用 `socks` feature 却传入 `socks5://`/`socks5h://`，或 `reqwest::Proxy::all` 构建失败时返回 [`crate::TransportError::ProtocolViolation`]。
 pub fn build_reqwest_proxy(cfg: &ProxyConfig) -> Result<reqwest::Proxy, crate::TransportError> {
     let parsed = reqwest::Url::parse(&cfg.url)
         .map_err(|e| crate::TransportError::ProtocolViolation(format!("invalid proxy url: {e}")))?;

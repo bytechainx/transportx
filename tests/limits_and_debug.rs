@@ -2,11 +2,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 敏感 Debug 脱敏、deadline 默认、body/frame 上限 fail-closed。
 
 use bytes::Bytes;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::thread;
@@ -64,9 +66,9 @@ fn spawn_http_server(
         let _ = stream.read(&mut buf);
         let mut response = format!("{status_line}\r\n");
         for (k, v) in headers {
-            response.push_str(&format!("{k}: {v}\r\n"));
+            let _ = write!(response, "{k}: {v}\r\n");
         }
-        response.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+        let _ = write!(response, "Content-Length: {}\r\n\r\n", body.len());
         stream.write_all(response.as_bytes()).unwrap();
         stream.write_all(body).unwrap();
     });
@@ -359,9 +361,8 @@ async fn ws_connect_timeout_maps_to_connect_timeout() {
 
     let connector = TungsteniteWsConnector::with_limits(Duration::from_millis(100), 1024);
     let result = connector.connect(&format!("ws://{addr}/")).await;
-    let err = match result {
-        Ok(_) => panic!("expected connect failure"),
-        Err(e) => e,
+    let Err(err) = result else {
+        panic!("expected connect failure");
     };
     accepted_rx.await.expect("服务端必须已接受本地 TCP 连接");
     server.abort();

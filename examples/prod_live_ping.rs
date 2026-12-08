@@ -2,8 +2,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "示例程序允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
+#![expect(clippy::print_stdout, reason = "示例程序需向标准输出打印演示结果")]
 //! 内部生产 live 消费者示例：loopback 真实 HTTP 路径（非 mock、非 dry-run）。
 //! 使用 `ReqwestHttpDriver` 经真实 TCP/HTTP 栈访问本机临时端口，
 //! 验证真实网络传输与错误/响应映射（Q-2=D · 纯 library 最低证据）。
@@ -50,10 +52,17 @@ async fn main() {
         .await
         .expect("real loopback GET");
 
-    let served = server.await.expect("server task");
-    assert_eq!(response.status, 200);
-    assert_eq!(response.body.as_ref(), b"{\"ok\":true}");
-    assert!(served.starts_with("GET /ping"));
+    let request_head = server.await.expect("server task");
+    assert_eq!(response.status, 200, "loopback GET 应返回 200");
+    assert_eq!(
+        response.body.as_ref(),
+        b"{\"ok\":true}",
+        "响应体应与服务端返回一致"
+    );
+    assert!(
+        request_head.starts_with("GET /ping"),
+        "服务端应收到 GET /ping 请求行"
+    );
     let profile = std::env::var("TRANSPORTX_LIVE_PROFILE").unwrap_or_else(|_| "development".into());
     println!(
         "transportx-consumer: ok profile={profile} status={} body={} driver=reqwest loopback={addr}",

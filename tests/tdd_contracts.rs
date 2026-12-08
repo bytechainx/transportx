@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 TDD-PROBE 映射行，需保持原文不插入反引号"
 )]
 //! TDD 行为契约（特性 002）。
 //!
@@ -66,7 +71,7 @@ async fn spawn_ws_peer() -> SocketAddr {
                     break;
                 }
                 Ok(Message::Close(_)) | Err(_) => break,
-                Ok(_) => continue,
+                Ok(_) => {}
             }
         }
     });
@@ -117,9 +122,8 @@ async fn ws_connector_connect_establishes_connection() {
     let _ = connection.close().await;
 
     // `Box<dyn WsConnection>` 未实现 Debug，故不用 expect_err。
-    let error = match connector.connect("not-a-url").await {
-        Ok(_) => panic!("非法 URL 必须拒绝"),
-        Err(error) => error,
+    let Err(error) = connector.connect("not-a-url").await else {
+        panic!("非法 URL 必须拒绝");
     };
     assert!(
         matches!(error, TransportError::ProtocolViolation(_)),

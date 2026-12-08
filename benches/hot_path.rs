@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "基准测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::print_stdout,
+    reason = "基准测试需向标准输出打印耗时与吞吐结果"
 )]
 //! transportx 热路径：MockHttpTransport execute。
 use std::hint::black_box;

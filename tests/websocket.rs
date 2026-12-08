@@ -1,11 +1,13 @@
+//! `TungsteniteWsConnector` / `WsConnection` 本地 loopback 测试。
+
 #![cfg(feature = "ws")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! TungsteniteWsConnector / WsConnection 本地 loopback 测试。
 
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
@@ -47,10 +49,8 @@ async fn ws_text_binary_ping_pong_close_lifecycle() {
                     assert_eq!(b.as_ref(), b"from-client");
                     break;
                 }
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                Some(Ok(Message::Close(_))) | None => break,
-                Some(Ok(_)) => continue,
-                Some(Err(_)) => break,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                Some(Ok(_)) => {}
             }
         }
         ws.send(Message::Close(None)).await.unwrap();
@@ -123,9 +123,8 @@ async fn ws_stream_end_without_close_frame_is_unclean() {
 #[tokio::test]
 async fn ws_connect_invalid_url_protocol_violation() {
     let connector = TungsteniteWsConnector::new();
-    let err = match connector.connect("not-a-url").await {
-        Ok(_) => panic!("expected error"),
-        Err(e) => e,
+    let Err(err) = connector.connect("not-a-url").await else {
+        panic!("expected error");
     };
     assert!(
         matches!(err, TransportError::ProtocolViolation(_)),
@@ -139,9 +138,8 @@ async fn ws_connect_refused_maps_error() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     let connector = TungsteniteWsConnector::new();
-    let err = match connector.connect(&format!("ws://{addr}/")).await {
-        Ok(_) => panic!("expected error"),
-        Err(e) => e,
+    let Err(err) = connector.connect(&format!("ws://{addr}/")).await else {
+        panic!("expected error");
     };
     assert!(
         matches!(

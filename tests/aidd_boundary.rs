@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 AIDD 元数据行，需保持原文不插入反引号"
 )]
 //! AIDD 对抗 / 边界用例（特性 002）。
 //!
@@ -145,9 +150,8 @@ fn pool_config_boundaries_fail_closed() {
 #[tokio::test]
 async fn ws_invalid_url_is_protocol_violation() {
     // `Box<dyn WsConnection>` 未实现 Debug，故不用 expect_err。
-    let error = match TungsteniteWsConnector::new().connect("not-a-url").await {
-        Ok(_) => panic!("非法 URL 必须拒绝"),
-        Err(error) => error,
+    let Err(error) = TungsteniteWsConnector::new().connect("not-a-url").await else {
+        panic!("非法 URL 必须拒绝");
     };
     assert!(matches!(error, TransportError::ProtocolViolation(_)));
 }

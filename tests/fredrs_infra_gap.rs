@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试夹具允许直接解包与断言"
 )]
 //! 上游 INFRA-GAP 扩展能力集成测试（均基于本地 loopback，不触外网）：
 //! 1. 可选 `socks` feature 对 `socks5://` / `socks5h://` 的门控与放行
@@ -11,6 +12,7 @@
 //! 4. 可选 `ws` feature 条件编译
 //! 5. 429 与 503 `Retry-After`（秒数与 HTTP-date）及响应头暴露与 Debug 脱敏
 
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::thread;
@@ -68,12 +70,13 @@ fn spawn_single_response_server(
         let _ = stream.read(&mut buf);
         let mut response = format!("{status_line}\r\n");
         for (k, v) in headers {
-            response.push_str(&format!("{k}: {v}\r\n"));
+            let _ = write!(response, "{k}: {v}\r\n");
         }
-        response.push_str(&format!(
+        let _ = write!(
+            response,
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
-        ));
+        );
         let _ = stream.write_all(response.as_bytes());
         let _ = stream.write_all(&body);
     });

@@ -160,7 +160,10 @@ impl<T> HttpClientPool<T> {
     #[must_use]
     // 不变量：该兼容构造器签名无法返回 Result；无效配置属构造期不变量违例，
     // 需方可恢复错误的调用方应改用 try_new。fail-fast 为有意行为。
-    #[allow(clippy::panic)]
+    #[expect(
+        clippy::panic,
+        reason = "兼容构造器签名无法返回 Result，无效配置按既定契约快速 panic；新代码应使用 try_new"
+    )]
     pub fn new(config: PoolConfig) -> Self {
         config.validate().unwrap_or_else(|error| {
             // PANIC: 兼容构造器无法返回 Result；无效池配置违反构造期不变量。
@@ -289,6 +292,10 @@ impl<T> HttpClientPool<T> {
     }
 
     /// 兼容等待入口：限时等待 idle 对象（无 factory），返回对象需手动归还。
+    ///
+    /// # Errors
+    ///
+    /// 当前实现仅在等待超时时返回 `Ok(None)`，保留 `Result` 返回类型用于兼容扩展。
     pub fn checkout_idle_timeout(&self, timeout: Duration) -> Result<Option<T>, TransportError> {
         let mut g = self.lock_state();
         let start = std::time::Instant::now();
@@ -323,7 +330,7 @@ impl<T> std::fmt::Debug for HttpClientPool<T> {
             .field("config", &self.config)
             .field("idle", &self.idle_len())
             .field("checked_out", &self.checked_out())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

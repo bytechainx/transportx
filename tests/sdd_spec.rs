@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 SPEC-MAP 映射行，需保持原文不插入反引号"
 )]
 //! SDD 规格对照（特性 002）：把 `docs/标准.md` 的每个 `##` 章节条款转成可执行断言。
 //!

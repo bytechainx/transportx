@@ -2,11 +2,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! ReqwestHttpDriver + map_reqwest_error 本地 loopback 测试。
+//! `ReqwestHttpDriver` + `map_reqwest_error` 本地 loopback 测试。
 
 use bytes::Bytes;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::thread;
@@ -29,9 +31,9 @@ fn spawn_http_server(
         let _ = stream.read(&mut buf);
         let mut response = format!("{status_line}\r\n");
         for (k, v) in headers {
-            response.push_str(&format!("{k}: {v}\r\n"));
+            let _ = write!(response, "{k}: {v}\r\n");
         }
-        response.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
+        let _ = write!(response, "Content-Length: {}\r\n\r\n", body.len());
         stream.write_all(response.as_bytes()).unwrap();
         stream.write_all(body).unwrap();
     });
@@ -47,7 +49,7 @@ fn spawn_owned_http_server(status_line: String, headers: Vec<(String, String)>) 
         let _ = stream.read(&mut buf);
         let mut response = format!("{status_line}\r\n");
         for (key, value) in headers {
-            response.push_str(&format!("{key}: {value}\r\n"));
+            let _ = write!(response, "{key}: {value}\r\n");
         }
         response.push_str("Content-Length: 0\r\n\r\n");
         stream.write_all(response.as_bytes()).unwrap();

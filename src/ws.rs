@@ -141,7 +141,7 @@ impl WsConnection for TungsteniteWsConnection {
                 Message::Binary(bytes) => {
                     return Ok(Some(enforce_frame_limit(self.max_frame_bytes, bytes)?));
                 }
-                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => continue,
+                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
                 Message::Close(_) => return Ok(None),
             }
         }

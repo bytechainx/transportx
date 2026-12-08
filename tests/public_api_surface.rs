@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! transportx 公开面：错误、Mock、Reqwest 构造、Tungstenite connector。
 
@@ -50,24 +51,29 @@ async fn mock_http_get_post_and_miss() {
         .await;
     assert!(miss.is_err());
 
-    assert!(!TransportError::ConnectTimeout.to_string().is_empty());
-    assert!(!TransportError::ReadTimeout.to_string().is_empty());
-    assert!(!TransportError::ConnectionClosed { clean: true }
-        .to_string()
-        .is_empty());
-    assert!(!TransportError::RateLimited { retry_after: None }
-        .to_string()
-        .is_empty());
-    assert!(!TransportError::ProtocolViolation("x".into())
-        .to_string()
-        .is_empty());
-    assert!(!TransportError::PayloadTooLarge {
-        kind: "response_body",
-        limit: 1,
-        got: 2
-    }
-    .to_string()
-    .is_empty());
+    assert_ne!(TransportError::ConnectTimeout.to_string(), "");
+    assert_ne!(TransportError::ReadTimeout.to_string(), "");
+    assert_ne!(
+        TransportError::ConnectionClosed { clean: true }.to_string(),
+        ""
+    );
+    assert_ne!(
+        TransportError::RateLimited { retry_after: None }.to_string(),
+        ""
+    );
+    assert_ne!(
+        TransportError::ProtocolViolation("x".into()).to_string(),
+        ""
+    );
+    assert_ne!(
+        TransportError::PayloadTooLarge {
+            kind: "response_body",
+            limit: 1,
+            got: 2
+        }
+        .to_string(),
+        ""
+    );
 }
 
 #[test]
@@ -89,7 +95,7 @@ fn pool_exhausted_display_and_retryable_classification() {
     // 新变体 Display 非空且携带上限上下文。
     let exhausted = TransportError::PoolExhausted { limit: 8 };
     let text = exhausted.to_string();
-    assert!(!text.is_empty());
+    assert_ne!(text, "");
     assert!(text.contains('8'), "文案应包含池上限：{text}");
     assert!(exhausted.is_retryable(), "池耗尽必须分类为可重试");
 

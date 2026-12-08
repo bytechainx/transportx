@@ -4,7 +4,8 @@
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
-        clippy::unreachable
+        clippy::unreachable,
+        reason = "单元测试允许使用 unwrap/expect/panic/unreachable 快速失败"
     )
 )]
 #![forbid(unsafe_code)]
@@ -121,7 +122,7 @@ pub enum TransportError {
     /// 请求/响应/帧超过资源上限（fail-closed）。
     #[error("载荷过大: {kind} 上限 {limit} 字节，实际 {got} 字节")]
     PayloadTooLarge {
-        /// 资源类别（request_body / response_body / ws_frame / ws_message）。
+        /// 资源类别（`request_body` / `response_body` / `ws_frame` / `ws_message`）。
         kind: &'static str,
         /// 配置上限（字节）。
         limit: usize,
@@ -185,7 +186,7 @@ impl fmt::Debug for HttpRequest {
             .field("method", &self.method)
             .field("url", &RedactedUrl(&self.url))
             .field("headers", &RedactedHeaders(&self.headers))
-            .field("body", &BodyDebug(self.body.as_ref().map(|b| b.len())))
+            .field("body", &BodyDebug(self.body.as_ref().map(Bytes::len)))
             .finish()
     }
 }
@@ -512,7 +513,9 @@ impl HttpDriver for MockHttpTransport {
 #[cfg(test)]
 mod builder_tests {
     use super::*;
-    use crate::http::{classify_reqwest_timeout, map_client_build_error, map_reqwest_error};
+    use crate::http::{
+        classify_reqwest_timeout, map_client_build_error, map_reqwest_error, ReqwestErrorFlags,
+    };
     #[cfg(feature = "ws")]
     use crate::ws::map_tungstenite_error;
     use std::io::Write;
@@ -605,14 +608,24 @@ mod builder_tests {
     #[test]
     fn private_reqwest_timeout_classifier_is_deterministic() {
         assert!(matches!(
-            classify_reqwest_timeout(true, true),
+            classify_reqwest_timeout(ReqwestErrorFlags {
+                is_timeout: true,
+                is_connect: true,
+            }),
             Some(TransportError::ConnectTimeout)
         ));
         assert!(matches!(
-            classify_reqwest_timeout(true, false),
+            classify_reqwest_timeout(ReqwestErrorFlags {
+                is_timeout: true,
+                is_connect: false,
+            }),
             Some(TransportError::ReadTimeout)
         ));
-        assert!(classify_reqwest_timeout(false, true).is_none());
+        assert!(classify_reqwest_timeout(ReqwestErrorFlags {
+            is_timeout: false,
+            is_connect: true,
+        })
+        .is_none());
     }
 
     #[cfg(feature = "ws")]

@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::missing_assert_message,
+    reason = "E2E 分阶段测试辅助函数中的断言由阶段上下文提供语义"
 )]
 //! E2E（transportx）：端到端执行**全部**公开接口，不依赖任何外部真服务。
 //!
@@ -170,7 +175,7 @@ mod cover {
     }
 
     /// 登记一次真实执行。清单外的 `(类别, id)` 立即 panic，防止调用点与清单漂移。
-    pub fn hit(kind: &'static str, id: &'static str) {
+    pub(super) fn hit(kind: &'static str, id: &'static str) {
         assert!(
             super::E2E_MANIFEST
                 .iter()
@@ -181,7 +186,7 @@ mod cover {
     }
 
     /// 已登记的执行集合（收尾断言用）。
-    pub fn executed() -> BTreeSet<(&'static str, &'static str)> {
+    pub(super) fn executed() -> BTreeSet<(&'static str, &'static str)> {
         log().lock().expect("覆盖登记表锁中毒").clone()
     }
 }
@@ -468,7 +473,7 @@ async fn phase_http() {
         .await
         .expect("execute_detailed 必须成功");
     assert_eq!(detailed.status, 200);
-    assert!(detailed.headers.is_empty());
+    assert_eq!(detailed.headers, Vec::<(String, String)>::new());
     assert!(detailed.retry_after.is_none());
     assert!(detailed.header("content-type").is_none());
     assert_eq!(detailed.body, Bytes::from_static(b"ok"));
