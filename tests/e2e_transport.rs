@@ -33,13 +33,15 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use bytes::Bytes;
 
+#[cfg(feature = "ws")]
+use transportx::TungsteniteWsConnector;
 use transportx::{
     build_reqwest_proxy, is_sensitive_header_name, parse_retry_after_at, HttpClientLease,
-    HttpClientPool, HttpDriver, HttpRequest, HttpResponse, MockHttpTransport, PoolConfig,
-    ProxyConfig, ReqwestHttpDriver, SharedHttpClientPool, TlsConfig, TlsMode, TransportError,
-    TungsteniteWsConnector, WsConnection, WsConnector, DEFAULT_MAX_REQUEST_BODY_BYTES,
-    DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_MAX_WS_FRAME_BYTES, DEFAULT_REQUEST_TIMEOUT,
-    DEFAULT_WS_CONNECT_TIMEOUT,
+    HttpClientPool, HttpDetailedResponse, HttpDriver, HttpDriverConfig, HttpRequest, HttpResponse,
+    MockHttpTransport, PoolConfig, ProxyConfig, RedirectPolicy, ReqwestHttpDriver,
+    SharedHttpClientPool, TlsConfig, TlsMode, TransportError, WsConnection, WsConnector,
+    DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES,
+    DEFAULT_MAX_WS_FRAME_BYTES, DEFAULT_REQUEST_TIMEOUT, DEFAULT_WS_CONNECT_TIMEOUT,
 };
 
 /// 公开面清单：`(条目类别, 入口 id)`，由 `cargo +nightly public-api --simplified` 派生并冻结。
@@ -72,6 +74,33 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("type", "HttpResponse"),
     ("field", "HttpResponse::body"),
     ("field", "HttpResponse::status"),
+    ("type", "HttpDetailedResponse"),
+    ("field", "HttpDetailedResponse::body"),
+    ("field", "HttpDetailedResponse::headers"),
+    ("field", "HttpDetailedResponse::retry_after"),
+    ("field", "HttpDetailedResponse::status"),
+    ("fn", "HttpDetailedResponse::header"),
+    ("fn", "HttpDetailedResponse::into_response"),
+    ("type", "RedirectPolicy"),
+    ("variant", "RedirectPolicy::Limited"),
+    ("variant", "RedirectPolicy::None"),
+    ("type", "HttpDriverConfig"),
+    ("field", "HttpDriverConfig::connect_timeout"),
+    ("field", "HttpDriverConfig::ignore_env_proxy"),
+    ("field", "HttpDriverConfig::max_request_body_bytes"),
+    ("field", "HttpDriverConfig::max_response_body_bytes"),
+    ("field", "HttpDriverConfig::proxy"),
+    ("field", "HttpDriverConfig::redirect_policy"),
+    ("field", "HttpDriverConfig::timeout"),
+    ("field", "HttpDriverConfig::tls"),
+    ("fn", "HttpDriverConfig::new"),
+    ("fn", "HttpDriverConfig::with_connect_timeout"),
+    ("fn", "HttpDriverConfig::with_ignore_env_proxy"),
+    ("fn", "HttpDriverConfig::with_limits"),
+    ("fn", "HttpDriverConfig::with_proxy"),
+    ("fn", "HttpDriverConfig::with_redirect_policy"),
+    ("fn", "HttpDriverConfig::with_timeout"),
+    ("fn", "HttpDriverConfig::with_tls"),
     ("type", "MockHttpTransport"),
     ("fn", "MockHttpTransport::new"),
     ("fn", "MockHttpTransport::set_get"),
@@ -90,6 +119,7 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "ProxyConfig::with_auth"),
     ("type", "ReqwestHttpDriver"),
     ("fn", "ReqwestHttpDriver::builder"),
+    ("fn", "ReqwestHttpDriver::from_config"),
     ("fn", "ReqwestHttpDriver::new"),
     ("fn", "ReqwestHttpDriver::with_limits"),
     ("fn", "ReqwestHttpDriver::with_proxy"),
@@ -102,9 +132,13 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "TlsConfig::insecure_dev_only"),
     ("fn", "TlsConfig::is_insecure"),
     ("fn", "TlsConfig::system_roots"),
+    #[cfg(feature = "ws")]
     ("type", "TungsteniteWsConnector"),
+    #[cfg(feature = "ws")]
     ("fn", "TungsteniteWsConnector::new"),
+    #[cfg(feature = "ws")]
     ("fn", "TungsteniteWsConnector::with_limits"),
+    ("const", "DEFAULT_MAX_REDIRECTS"),
     ("const", "DEFAULT_MAX_REQUEST_BODY_BYTES"),
     ("const", "DEFAULT_MAX_RESPONSE_BODY_BYTES"),
     ("const", "DEFAULT_MAX_WS_FRAME_BYTES"),
@@ -112,6 +146,7 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("const", "DEFAULT_WS_CONNECT_TIMEOUT"),
     ("type", "HttpDriver"),
     ("fn", "HttpDriver::execute"),
+    ("fn", "HttpDriver::execute_detailed"),
     ("type", "WsConnection"),
     ("fn", "WsConnection::close"),
     ("fn", "WsConnection::next_frame"),
@@ -372,8 +407,16 @@ async fn phase_http() {
     hit("type", "HttpResponse");
     hit("field", "HttpResponse::status");
     hit("field", "HttpResponse::body");
+    hit("type", "HttpDetailedResponse");
+    hit("field", "HttpDetailedResponse::status");
+    hit("field", "HttpDetailedResponse::headers");
+    hit("field", "HttpDetailedResponse::body");
+    hit("field", "HttpDetailedResponse::retry_after");
+    hit("fn", "HttpDetailedResponse::header");
+    hit("fn", "HttpDetailedResponse::into_response");
     hit("type", "HttpDriver");
     hit("fn", "HttpDriver::execute");
+    hit("fn", "HttpDriver::execute_detailed");
     hit("type", "MockHttpTransport");
     hit("fn", "MockHttpTransport::new");
     hit("fn", "MockHttpTransport::set_get");
@@ -414,10 +457,48 @@ async fn phase_http() {
     let created = driver.execute(post).await.expect("POST 必须成功");
     assert_eq!(created.status, 200);
     assert_eq!(created.body, Bytes::from_static(b"created"));
+
+    let detailed: HttpDetailedResponse = driver
+        .execute_detailed(HttpRequest {
+            method: "GET".to_owned(),
+            url: "https://example.invalid/get".to_owned(),
+            headers: Vec::new(),
+            body: None,
+        })
+        .await
+        .expect("execute_detailed 必须成功");
+    assert_eq!(detailed.status, 200);
+    assert!(detailed.headers.is_empty());
+    assert!(detailed.retry_after.is_none());
+    assert!(detailed.header("content-type").is_none());
+    assert_eq!(detailed.body, Bytes::from_static(b"ok"));
+    let downgraded = detailed.into_response();
+    assert_eq!(downgraded.status, 200);
+    assert_eq!(downgraded.body, Bytes::from_static(b"ok"));
 }
 
 /// 真实驱动只做离线构造：不发连接，但把每条构造路径都走一遍。
 fn phase_real_drivers() {
+    hit("type", "RedirectPolicy");
+    hit("variant", "RedirectPolicy::None");
+    hit("variant", "RedirectPolicy::Limited");
+    hit("type", "HttpDriverConfig");
+    hit("field", "HttpDriverConfig::timeout");
+    hit("field", "HttpDriverConfig::connect_timeout");
+    hit("field", "HttpDriverConfig::max_response_body_bytes");
+    hit("field", "HttpDriverConfig::max_request_body_bytes");
+    hit("field", "HttpDriverConfig::tls");
+    hit("field", "HttpDriverConfig::proxy");
+    hit("field", "HttpDriverConfig::ignore_env_proxy");
+    hit("field", "HttpDriverConfig::redirect_policy");
+    hit("fn", "HttpDriverConfig::new");
+    hit("fn", "HttpDriverConfig::with_timeout");
+    hit("fn", "HttpDriverConfig::with_connect_timeout");
+    hit("fn", "HttpDriverConfig::with_limits");
+    hit("fn", "HttpDriverConfig::with_tls");
+    hit("fn", "HttpDriverConfig::with_proxy");
+    hit("fn", "HttpDriverConfig::with_ignore_env_proxy");
+    hit("fn", "HttpDriverConfig::with_redirect_policy");
     hit("type", "ReqwestHttpDriver");
     hit("fn", "ReqwestHttpDriver::new");
     hit("fn", "ReqwestHttpDriver::with_timeout");
@@ -425,6 +506,31 @@ fn phase_real_drivers() {
     hit("fn", "ReqwestHttpDriver::with_tls");
     hit("fn", "ReqwestHttpDriver::with_proxy");
     hit("fn", "ReqwestHttpDriver::builder");
+    hit("fn", "ReqwestHttpDriver::from_config");
+
+    let cfg = HttpDriverConfig::new()
+        .with_timeout(Some(Duration::from_secs(5)))
+        .with_connect_timeout(Some(Duration::from_secs(2)))
+        .with_limits(1024, 1024)
+        .with_tls(TlsConfig::system_roots())
+        .with_proxy(ProxyConfig::new("http://proxy.local:8080"))
+        .with_ignore_env_proxy(true)
+        .with_redirect_policy(RedirectPolicy::Limited(3));
+    assert_eq!(cfg.timeout, Some(Duration::from_secs(5)));
+    assert_eq!(cfg.connect_timeout, Some(Duration::from_secs(2)));
+    assert_eq!(cfg.max_response_body_bytes, 1024);
+    assert_eq!(cfg.max_request_body_bytes, 1024);
+    assert!(cfg.tls.is_some());
+    assert!(cfg.proxy.is_some());
+    assert!(cfg.ignore_env_proxy);
+    assert_eq!(cfg.redirect_policy, RedirectPolicy::Limited(3));
+    assert!(ReqwestHttpDriver::from_config(cfg).is_ok());
+
+    let no_redirect_cfg = HttpDriverConfig::new()
+        .with_ignore_env_proxy(true)
+        .with_redirect_policy(RedirectPolicy::None);
+    assert_eq!(no_redirect_cfg.redirect_policy, RedirectPolicy::None);
+    assert!(ReqwestHttpDriver::from_config(no_redirect_cfg).is_ok());
 
     assert!(ReqwestHttpDriver::new().is_ok());
     assert!(ReqwestHttpDriver::with_timeout(Some(Duration::from_secs(5))).is_ok());
@@ -436,12 +542,15 @@ fn phase_real_drivers() {
     assert!(ReqwestHttpDriver::with_proxy(ProxyConfig::new("http://proxy.local:8080")).is_ok());
     assert!(ReqwestHttpDriver::builder(None, 1024, 1024, None, None).is_ok());
 
-    hit("type", "TungsteniteWsConnector");
-    hit("fn", "TungsteniteWsConnector::new");
-    hit("fn", "TungsteniteWsConnector::with_limits");
-    let _unbounded = TungsteniteWsConnector::new();
-    let _bounded = TungsteniteWsConnector::with_limits(Duration::from_secs(5), 1024);
-    assert_send_sync::<TungsteniteWsConnector>();
+    #[cfg(feature = "ws")]
+    {
+        hit("type", "TungsteniteWsConnector");
+        hit("fn", "TungsteniteWsConnector::new");
+        hit("fn", "TungsteniteWsConnector::with_limits");
+        let _unbounded = TungsteniteWsConnector::new();
+        let _bounded = TungsteniteWsConnector::with_limits(Duration::from_secs(5), 1024);
+        assert_send_sync::<TungsteniteWsConnector>();
+    }
 }
 
 /// 常量与自由函数：默认值必须存在且可达。
@@ -449,6 +558,7 @@ fn phase_constants_and_free_fns() {
     hit("const", "DEFAULT_REQUEST_TIMEOUT");
     hit("const", "DEFAULT_MAX_RESPONSE_BODY_BYTES");
     hit("const", "DEFAULT_MAX_REQUEST_BODY_BYTES");
+    hit("const", "DEFAULT_MAX_REDIRECTS");
     hit("const", "DEFAULT_WS_CONNECT_TIMEOUT");
     hit("const", "DEFAULT_MAX_WS_FRAME_BYTES");
 
@@ -459,6 +569,7 @@ fn phase_constants_and_free_fns() {
     let byte_limits = [
         DEFAULT_MAX_RESPONSE_BODY_BYTES,
         DEFAULT_MAX_REQUEST_BODY_BYTES,
+        DEFAULT_MAX_REDIRECTS,
         DEFAULT_MAX_WS_FRAME_BYTES,
     ];
     for value in byte_limits {

@@ -22,8 +22,10 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use transportx::{
     is_sensitive_header_name, parse_retry_after_at, HttpClientPool, HttpRequest, PoolConfig,
-    ProxyConfig, TransportError, TungsteniteWsConnector, WsConnector,
+    ProxyConfig, TransportError,
 };
+#[cfg(feature = "ws")]
+use transportx::{TungsteniteWsConnector, WsConnector};
 
 /// 边界：`Retry-After` 为极大秒数不 panic，按秒数原样返回。
 #[test]
@@ -139,6 +141,7 @@ fn pool_config_boundaries_fail_closed() {
 }
 
 /// 边界：WS 非法 URL 映射为统一的 `TransportError::ProtocolViolation`。
+#[cfg(feature = "ws")]
 #[tokio::test]
 async fn ws_invalid_url_is_protocol_violation() {
     // `Box<dyn WsConnection>` 未实现 Debug，故不用 expect_err。

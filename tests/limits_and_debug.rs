@@ -13,9 +13,11 @@ use std::thread;
 use std::time::Duration;
 use transportx::{
     is_sensitive_header_name, HttpDriver, HttpRequest, HttpResponse, ProxyConfig,
-    ReqwestHttpDriver, TlsConfig, TlsMode, TransportError, TungsteniteWsConnector, WsConnector,
-    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
+    ReqwestHttpDriver, TlsConfig, TlsMode, TransportError, DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
 };
+#[cfg(feature = "ws")]
+use transportx::{TungsteniteWsConnector, WsConnector};
 
 fn spawn_stalling_chunked_server(
     first_chunk: &'static [u8],
@@ -301,6 +303,7 @@ async fn chunked_response_stops_at_first_cumulative_overflow() {
     );
 }
 
+#[cfg(feature = "ws")]
 #[tokio::test]
 async fn ws_send_frame_over_limit_fail_closed() {
     // 本地 echo 服务：accept + websocket handshake 太重；只测 connect 前 send 路径
@@ -339,6 +342,7 @@ async fn ws_send_frame_over_limit_fail_closed() {
     let _ = conn.close().await;
 }
 
+#[cfg(feature = "ws")]
 #[tokio::test]
 async fn ws_connect_timeout_maps_to_connect_timeout() {
     use tokio::net::TcpListener;
@@ -382,6 +386,7 @@ fn http_request_debug_none_body_branch() {
     );
 }
 
+#[cfg(feature = "ws")]
 #[test]
 fn tungstenite_default_matches_new() {
     let a = TungsteniteWsConnector::default();

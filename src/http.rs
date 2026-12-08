@@ -8,13 +8,132 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use reqwest::header::HeaderMap;
 use reqwest::{Client, Method};
 
 use crate::{
-    build_reqwest_proxy, parse_retry_after_at, HttpDriver, HttpRequest, HttpResponse, ProxyConfig,
-    TlsConfig, TlsMode, TransportError, DEFAULT_MAX_REQUEST_BODY_BYTES,
-    DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
+    build_reqwest_proxy, parse_retry_after_at, HttpDetailedResponse, HttpDriver, HttpRequest,
+    HttpResponse, ProxyConfig, TlsConfig, TlsMode, TransportError, DEFAULT_MAX_REDIRECTS,
+    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
 };
+
+/// HTTP 重定向跟随策略。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedirectPolicy {
+    /// 禁止自动跟随任何 HTTP 重定向（3xx 响应原样返回）。
+    None,
+    /// 最多跟随指定次数的 HTTP 重定向（默认 10 次，与 reqwest 默认一致）。
+    Limited(usize),
+}
+
+impl Default for RedirectPolicy {
+    fn default() -> Self {
+        Self::Limited(DEFAULT_MAX_REDIRECTS)
+    }
+}
+
+/// [`ReqwestHttpDriver`] 完整构建配置。
+///
+/// 默认值保持生产 fail-closed 约束：30s 总超时、无独立连接超时、16 MiB 请求/响应体上限、
+/// 最多 10 次重定向、遵循系统环境代理；可经链式方法覆写后交由
+/// [`ReqwestHttpDriver::from_config`] 构造驱动。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpDriverConfig {
+    /// 请求总超时；`None` 表示显式关闭总超时。
+    pub timeout: Option<Duration>,
+    /// 独立 TCP / TLS 连接超时；`None` 表示不单独设置连接超时。
+    pub connect_timeout: Option<Duration>,
+    /// 响应体上限（字节）；`0` 表示关闭上限。
+    pub max_response_body_bytes: usize,
+    /// 请求体上限（字节）；`0` 表示关闭上限。
+    pub max_request_body_bytes: usize,
+    /// 可选 TLS 配置；`None` 表示系统根证书默认。
+    pub tls: Option<TlsConfig>,
+    /// 可选显式代理配置。
+    pub proxy: Option<ProxyConfig>,
+    /// 为 `true` 时对底层客户端显式调用 `.no_proxy()`，阻断 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` 隐式劫持。
+    pub ignore_env_proxy: bool,
+    /// HTTP 重定向策略。
+    pub redirect_policy: RedirectPolicy,
+}
+
+impl Default for HttpDriverConfig {
+    fn default() -> Self {
+        Self {
+            timeout: Some(DEFAULT_REQUEST_TIMEOUT),
+            connect_timeout: None,
+            max_response_body_bytes: DEFAULT_MAX_RESPONSE_BODY_BYTES,
+            max_request_body_bytes: DEFAULT_MAX_REQUEST_BODY_BYTES,
+            tls: None,
+            proxy: None,
+            ignore_env_proxy: false,
+            redirect_policy: RedirectPolicy::default(),
+        }
+    }
+}
+
+impl HttpDriverConfig {
+    /// 使用生产默认参数创建配置。
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 设置请求总超时；`None` 表示关闭总超时。
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// 设置独立 TCP / TLS 连接超时；`None` 表示不单独设置连接超时。
+    #[must_use]
+    pub fn with_connect_timeout(mut self, connect_timeout: Option<Duration>) -> Self {
+        self.connect_timeout = connect_timeout;
+        self
+    }
+
+    /// 设置响应体与请求体字节上限；`0` 表示关闭对应上限。
+    #[must_use]
+    pub fn with_limits(
+        mut self,
+        max_response_body_bytes: usize,
+        max_request_body_bytes: usize,
+    ) -> Self {
+        self.max_response_body_bytes = max_response_body_bytes;
+        self.max_request_body_bytes = max_request_body_bytes;
+        self
+    }
+
+    /// 设置 TLS 配置。
+    #[must_use]
+    pub fn with_tls(mut self, tls: TlsConfig) -> Self {
+        self.tls = Some(tls);
+        self
+    }
+
+    /// 设置显式代理配置。
+    #[must_use]
+    pub fn with_proxy(mut self, proxy: ProxyConfig) -> Self {
+        self.proxy = Some(proxy);
+        self
+    }
+
+    /// 控制是否忽略进程环境代理（`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`）。
+    #[must_use]
+    pub fn with_ignore_env_proxy(mut self, ignore_env_proxy: bool) -> Self {
+        self.ignore_env_proxy = ignore_env_proxy;
+        self
+    }
+
+    /// 设置 HTTP 重定向策略。
+    #[must_use]
+    pub fn with_redirect_policy(mut self, redirect_policy: RedirectPolicy) -> Self {
+        self.redirect_policy = redirect_policy;
+        self
+    }
+}
 
 /// reqwest-backed HTTP driver. The reqwest type remains private to this crate.
 ///
@@ -99,11 +218,26 @@ impl ReqwestHttpDriver {
         tls: Option<TlsConfig>,
         proxy: Option<ProxyConfig>,
     ) -> Result<Self, TransportError> {
+        Self::from_config(HttpDriverConfig {
+            timeout,
+            max_response_body_bytes,
+            max_request_body_bytes,
+            tls,
+            proxy,
+            ..HttpDriverConfig::default()
+        })
+    }
+
+    /// 从 [`HttpDriverConfig`] 构造驱动（支持独立连接超时、重定向策略与 `.no_proxy()` 隔离）。
+    pub fn from_config(config: HttpDriverConfig) -> Result<Self, TransportError> {
         let mut builder = Client::builder();
-        if let Some(timeout) = timeout {
+        if let Some(timeout) = config.timeout {
             builder = builder.timeout(timeout);
         }
-        if let Some(tls) = tls {
+        if let Some(connect_timeout) = config.connect_timeout {
+            builder = builder.connect_timeout(connect_timeout);
+        }
+        if let Some(tls) = config.tls {
             if !tls.sni {
                 return Err(TransportError::ProtocolViolation(
                     "SNI=false 当前未接线，拒绝静默忽略".into(),
@@ -139,16 +273,115 @@ impl ReqwestHttpDriver {
                 }
             }
         }
-        if let Some(proxy_cfg) = proxy {
+        if config.ignore_env_proxy {
+            builder = builder.no_proxy();
+        }
+        if let Some(proxy_cfg) = config.proxy {
             builder = builder.proxy(build_reqwest_proxy(&proxy_cfg)?);
         }
+        let redirect = match config.redirect_policy {
+            RedirectPolicy::None => reqwest::redirect::Policy::none(),
+            RedirectPolicy::Limited(max) => reqwest::redirect::Policy::limited(max),
+        };
+        builder = builder.redirect(redirect);
         let client = builder.build().map_err(map_client_build_error)?;
         Ok(Self {
             client,
-            max_response_body_bytes,
-            max_request_body_bytes,
+            max_response_body_bytes: config.max_response_body_bytes,
+            max_request_body_bytes: config.max_request_body_bytes,
         })
     }
+
+    async fn execute_inner(
+        &self,
+        request: HttpRequest,
+        capture: HeaderCapture,
+    ) -> Result<HttpDetailedResponse, TransportError> {
+        if let Some(ref body) = request.body {
+            if self.max_request_body_bytes > 0 && body.len() > self.max_request_body_bytes {
+                return Err(TransportError::PayloadTooLarge {
+                    kind: "request_body",
+                    limit: self.max_request_body_bytes,
+                    got: body.len(),
+                });
+            }
+        }
+        let method = Method::from_bytes(request.method.as_bytes())
+            .map_err(|error| TransportError::ProtocolViolation(error.to_string()))?;
+        let mut builder = self.client.request(method, &request.url);
+        for (name, value) in request.headers {
+            builder = builder.header(name, value);
+        }
+        if let Some(body) = request.body {
+            builder = builder.body(body);
+        }
+        let request = builder.build().map_err(map_reqwest_error)?;
+        let mut response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(map_reqwest_error)?;
+        let status = response.status().as_u16();
+        let retry_after = matches!(status, 429 | 503)
+            .then(|| extract_retry_after(response.headers(), SystemTime::now()))
+            .flatten();
+        if status == 429 {
+            return Err(TransportError::RateLimited { retry_after });
+        }
+        let headers = match capture {
+            HeaderCapture::Skip => Vec::new(),
+            HeaderCapture::Collect => response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| {
+                    value
+                        .to_str()
+                        .ok()
+                        .map(|v| (name.as_str().to_owned(), v.to_owned()))
+                })
+                .collect(),
+        };
+        if let Some(cl) = response.content_length() {
+            let cl = usize::try_from(cl).unwrap_or(usize::MAX);
+            if self.max_response_body_bytes > 0 && cl > self.max_response_body_bytes {
+                return Err(TransportError::PayloadTooLarge {
+                    kind: "response_body",
+                    limit: self.max_response_body_bytes,
+                    got: cl,
+                });
+            }
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
+            let got = body.len().saturating_add(chunk.len());
+            if self.max_response_body_bytes > 0 && got > self.max_response_body_bytes {
+                return Err(TransportError::PayloadTooLarge {
+                    kind: "response_body",
+                    limit: self.max_response_body_bytes,
+                    got,
+                });
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(HttpDetailedResponse {
+            status,
+            headers,
+            body: Bytes::from(body),
+            retry_after,
+        })
+    }
+}
+
+enum HeaderCapture {
+    Skip,
+    Collect,
+}
+
+fn extract_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_retry_after_at(value, now))
 }
 
 /// ClientBuilder::build 失败映射（构建期错误统一为 Io）。
@@ -185,64 +418,15 @@ pub(crate) fn classify_reqwest_timeout(
 #[async_trait]
 impl HttpDriver for ReqwestHttpDriver {
     async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-        if let Some(ref body) = request.body {
-            if self.max_request_body_bytes > 0 && body.len() > self.max_request_body_bytes {
-                return Err(TransportError::PayloadTooLarge {
-                    kind: "request_body",
-                    limit: self.max_request_body_bytes,
-                    got: body.len(),
-                });
-            }
-        }
-        let method = Method::from_bytes(request.method.as_bytes())
-            .map_err(|error| TransportError::ProtocolViolation(error.to_string()))?;
-        let mut builder = self.client.request(method, &request.url);
-        for (name, value) in request.headers {
-            builder = builder.header(name, value);
-        }
-        if let Some(body) = request.body {
-            builder = builder.body(body);
-        }
-        let request = builder.build().map_err(map_reqwest_error)?;
-        let mut response = self
-            .client
-            .execute(request)
+        self.execute_inner(request, HeaderCapture::Skip)
             .await
-            .map_err(map_reqwest_error)?;
-        let status = response.status();
-        if status.as_u16() == 429 {
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| parse_retry_after_at(value, SystemTime::now()));
-            return Err(TransportError::RateLimited { retry_after });
-        }
-        if let Some(cl) = response.content_length() {
-            let cl = usize::try_from(cl).unwrap_or(usize::MAX);
-            if self.max_response_body_bytes > 0 && cl > self.max_response_body_bytes {
-                return Err(TransportError::PayloadTooLarge {
-                    kind: "response_body",
-                    limit: self.max_response_body_bytes,
-                    got: cl,
-                });
-            }
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
-            let got = body.len().saturating_add(chunk.len());
-            if self.max_response_body_bytes > 0 && got > self.max_response_body_bytes {
-                return Err(TransportError::PayloadTooLarge {
-                    kind: "response_body",
-                    limit: self.max_response_body_bytes,
-                    got,
-                });
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(HttpResponse {
-            status: status.as_u16(),
-            body: Bytes::from(body),
-        })
+            .map(HttpDetailedResponse::into_response)
+    }
+
+    async fn execute_detailed(
+        &self,
+        request: HttpRequest,
+    ) -> Result<HttpDetailedResponse, TransportError> {
+        self.execute_inner(request, HeaderCapture::Collect).await
     }
 }

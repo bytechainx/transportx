@@ -17,14 +17,17 @@ use std::time::Duration;
 use bytes::Bytes;
 use transportx::{
     HttpClientPool, HttpDriver, HttpRequest, MockHttpTransport, PoolConfig, ProxyConfig,
-    ReqwestHttpDriver, TlsConfig, TlsMode, TransportError, TungsteniteWsConnector, WsConnector,
+    ReqwestHttpDriver, TlsConfig, TlsMode, TransportError,
 };
+#[cfg(feature = "ws")]
+use transportx::{TungsteniteWsConnector, WsConnector};
 
 /// S-1：目标（HTTP/WS 传输边界 + TLS + 池 + 代理）可达、边界清晰、错误统一、零内部耦合。
 #[test]
 fn assert_requirements_standard() {
     // 包含：驱动 / 连接器 / TLS / 池 / 代理五类能力均可构造。
     let _ = ReqwestHttpDriver::new().expect("HTTP 驱动");
+    #[cfg(feature = "ws")]
     let _ = TungsteniteWsConnector::new();
     let _ = TlsConfig::system_roots();
     let _ = HttpClientPool::<u32>::try_new(PoolConfig::new(1, 1)).expect("客户端池");
@@ -53,8 +56,11 @@ fn assert_requirements_standard() {
     // 零内部耦合：驱动私有类型不出现在公开边界上，调用方只依赖 trait。
     let mock: &dyn HttpDriver = &MockHttpTransport::new();
     let _ = mock;
-    let connector: &dyn WsConnector = &TungsteniteWsConnector::new();
-    let _ = connector;
+    #[cfg(feature = "ws")]
+    {
+        let connector: &dyn WsConnector = &TungsteniteWsConnector::new();
+        let _ = connector;
+    }
 }
 
 /// S-2：模块划分（http / ws / tls / pool / proxy）体现在公开边界上，驱动细节不外泄。
@@ -136,8 +142,12 @@ fn assert_condensed_sections() {
 
     // 可维护性：HttpDriver / WsConnector 为可替换 trait。
     let as_driver: &dyn HttpDriver = &mock;
-    let as_connector: &dyn WsConnector = &TungsteniteWsConnector::new();
-    let _ = (as_driver, as_connector);
+    let _ = as_driver;
+    #[cfg(feature = "ws")]
+    {
+        let as_connector: &dyn WsConnector = &TungsteniteWsConnector::new();
+        let _ = as_connector;
+    }
 
     // 验收：CI 门禁即验收面（测试可一次性执行）。
     let _ = std::env::current_dir().expect("可取得当前目录（验收命令可执行）");
