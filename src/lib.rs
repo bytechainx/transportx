@@ -1,17 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::unreachable,
-        reason = "单元测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-    )
-)]
-#![forbid(unsafe_code)]
-#![deny(missing_docs)]
-#![deny(unreachable_pub)]
-
 //! # transportx — 统一网络客户端抽象
 //!
 //! 提供驱动无关的 HTTP / WebSocket 传输边界，以及基于 `reqwest` / `tokio-tungstenite`
@@ -60,6 +46,20 @@
 //! # Ok(())
 //! # }
 //! ```
+
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        reason = "单元测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+    )
+)]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+#![deny(unreachable_pub)]
 
 use async_trait::async_trait;
 use bytes::Bytes;
