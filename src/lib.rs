@@ -1,4 +1,8 @@
 //! # transportx — 统一网络客户端抽象
+// [INPUT]: 依赖默认驱动、连接池、代理、TLS 配置与脱敏模块。
+// [OUTPUT]: 提供 HTTP 和 WebSocket 边界、默认驱动与内存 Mock。
+// [POS]: crate 根定义传输契约，并显式导出各模块的公开 API。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 //!
 //! 提供驱动无关的 HTTP / WebSocket 传输边界，以及基于 `reqwest` / `tokio-tungstenite`
 //! 的默认驱动。驱动私有类型（`reqwest::Client`、tungstenite stream）封装在 crate 内部。
@@ -71,12 +75,16 @@ use std::time::{Duration, SystemTime};
 mod http;
 mod pool;
 mod proxy;
+mod redaction;
 mod tls;
 #[cfg(feature = "ws")]
 mod ws;
 pub use http::{HttpDriverConfig, RedirectPolicy, ReqwestHttpDriver};
 pub use pool::{HttpClientLease, HttpClientPool, PoolConfig, SharedHttpClientPool};
 pub use proxy::{build_reqwest_proxy, ProxyConfig};
+#[doc(inline)]
+pub use redaction::is_sensitive_header_name;
+use redaction::{BodyDebug, RedactedHeaders, RedactedUrl};
 pub use tls::{TlsConfig, TlsMode};
 #[cfg(feature = "ws")]
 pub use ws::TungsteniteWsConnector;
@@ -259,88 +267,6 @@ impl fmt::Debug for HttpDetailedResponse {
     }
 }
 
-/// Debug 辅助：body 仅长度。
-struct BodyDebug(Option<usize>);
-
-impl fmt::Debug for BodyDebug {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            None => write!(f, "None"),
-            Some(n) => write!(f, "Some(<{n} bytes>)"),
-        }
-    }
-}
-
-/// Debug 辅助：敏感 header 脱敏。
-struct RedactedHeaders<'a>(&'a [(String, String)]);
-
-/// Debug 辅助：只保留 URL 的安全 origin（scheme/host/port）。
-///
-/// path、query 名和值、userinfo、fragment 一律不输出；解析失败或没有 host 时
-/// fail-closed，且不回显原文。
-pub(crate) struct RedactedUrl<'a>(pub(crate) &'a str);
-
-impl fmt::Debug for RedactedUrl<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Ok(url) = reqwest::Url::parse(self.0) else {
-            return f.write_str("\"<invalid-url-redacted>\"");
-        };
-        if url.cannot_be_a_base() || url.host().is_none() {
-            return f.write_str("\"<invalid-url-redacted>\"");
-        }
-        fmt::Debug::fmt(&url.origin().ascii_serialization(), f)
-    }
-}
-
-impl fmt::Debug for RedactedHeaders<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut list = f.debug_list();
-        for (name, value) in self.0 {
-            if is_sensitive_header_name(name) {
-                list.entry(&(name.as_str(), "***"));
-            } else {
-                list.entry(&(name.as_str(), value.as_str()));
-            }
-        }
-        list.finish()
-    }
-}
-
-/// 判断 header 名是否敏感（Authorization / Cookie / *token* / *secret* / *api-key* 等）。
-///
-/// # Examples
-///
-/// ```
-/// use transportx::is_sensitive_header_name;
-///
-/// assert!(is_sensitive_header_name("Authorization"));
-/// assert!(is_sensitive_header_name("X-Auth-Token"), "按子串识别 token");
-/// assert!(!is_sensitive_header_name("content-type"), "普通头不脱敏");
-/// ```
-#[must_use]
-pub fn is_sensitive_header_name(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    matches!(
-        n.as_str(),
-        "authorization"
-            | "proxy-authorization"
-            | "cookie"
-            | "set-cookie"
-            | "x-api-key"
-            | "x-auth-token"
-            // OKX v5 鉴权头（勿把 passphrase/key 打进 Debug）
-            | "ok-access-key"
-            | "ok-access-sign"
-            | "ok-access-timestamp"
-            | "ok-access-passphrase"
-    ) || n.contains("token")
-        || n.contains("secret")
-        || n.contains("password")
-        || n.contains("api-key")
-        || n.contains("apikey")
-        || n.contains("passphrase")
-}
-
 /// Typed HTTP driver boundary.
 #[async_trait]
 pub trait HttpDriver: Send + Sync {
@@ -511,196 +437,4 @@ impl HttpDriver for MockHttpTransport {
 }
 
 #[cfg(test)]
-mod builder_tests {
-    use super::*;
-    use crate::http::{
-        classify_reqwest_timeout, map_client_build_error, map_reqwest_error, ReqwestErrorFlags,
-    };
-    #[cfg(feature = "ws")]
-    use crate::ws::map_tungstenite_error;
-    use std::io::Write;
-
-    #[test]
-    fn with_tls_system_and_insecure() {
-        let _ = ReqwestHttpDriver::with_tls(TlsConfig::system_roots()).expect("system roots");
-        let _ = ReqwestHttpDriver::with_tls(TlsConfig::insecure_dev_only()).expect("insecure");
-    }
-
-    #[test]
-    fn with_tls_custom_ca_missing_and_valid() {
-        let missing = TlsConfig::custom_ca("/tmp/definitely-no-such-ca-file-transportx.pem");
-        assert!(ReqwestHttpDriver::with_tls(missing).is_err());
-
-        let dir = std::env::temp_dir().join(format!("transportx-ca-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        // 缺 PEM 头 → ProtocolViolation
-        {
-            let bad = dir.join("bad.pem");
-            let mut f = std::fs::File::create(&bad).unwrap();
-            write!(f, "not-a-pem-at-all").unwrap();
-            let err = ReqwestHttpDriver::with_tls(TlsConfig::custom_ca(&bad)).unwrap_err();
-            assert!(
-                matches!(err, TransportError::ProtocolViolation(_)),
-                "expected missing PEM header, got {err:?}"
-            );
-        }
-        // 非 utf-8 → ProtocolViolation
-        {
-            let bad = dir.join("bin.pem");
-            std::fs::write(&bad, [0xff, 0xfe, 0xfd]).unwrap();
-            let err = ReqwestHttpDriver::with_tls(TlsConfig::custom_ca(&bad)).unwrap_err();
-            assert!(
-                matches!(err, TransportError::ProtocolViolation(_)),
-                "expected non-utf8 pem, got {err:?}"
-            );
-        }
-        // 源码内固定 PEM fixture 验证正向路径，不依赖发行版 CA 安装位置。
-        {
-            let path = dir.join("ca.pem");
-            std::fs::write(
-                &path,
-                include_bytes!("../tests/fixtures/test-ca.pem.fixture"),
-            )
-            .expect("可写入固定 CA fixture");
-            let _ = ReqwestHttpDriver::with_tls(TlsConfig::custom_ca(&path)).expect("有效 CA");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn with_proxy_and_builder_combo() {
-        let _ =
-            ReqwestHttpDriver::with_proxy(ProxyConfig::new("http://127.0.0.1:9")).expect("proxy");
-        let _ = ReqwestHttpDriver::builder(
-            Some(Duration::from_secs(1)),
-            1024,
-            1024,
-            Some(TlsConfig::system_roots()),
-            Some(ProxyConfig::with_auth(
-                "http://127.0.0.1:9",
-                "u",
-                format!("{}{}", "p", "w"),
-            )),
-        )
-        .expect("builder combo");
-    }
-
-    #[test]
-    fn private_reqwest_mappers_cover_builder_and_io_branches() {
-        let invalid_header = || {
-            reqwest::Client::new()
-                .request(reqwest::Method::GET, "http://example.com")
-                .header("X-Bad", "\n")
-                .build()
-                .expect_err("非法 header 必须产生 reqwest 错误")
-        };
-
-        assert!(matches!(
-            map_reqwest_error(invalid_header()),
-            TransportError::ProtocolViolation(_)
-        ));
-        assert!(matches!(
-            map_client_build_error(invalid_header()),
-            TransportError::Io(_)
-        ));
-    }
-
-    #[test]
-    fn private_reqwest_timeout_classifier_is_deterministic() {
-        assert!(matches!(
-            classify_reqwest_timeout(ReqwestErrorFlags {
-                is_timeout: true,
-                is_connect: true,
-            }),
-            Some(TransportError::ConnectTimeout)
-        ));
-        assert!(matches!(
-            classify_reqwest_timeout(ReqwestErrorFlags {
-                is_timeout: true,
-                is_connect: false,
-            }),
-            Some(TransportError::ReadTimeout)
-        ));
-        assert!(classify_reqwest_timeout(ReqwestErrorFlags {
-            is_timeout: false,
-            is_connect: true,
-        })
-        .is_none());
-    }
-
-    #[cfg(feature = "ws")]
-    #[test]
-    fn private_tungstenite_mapper_covers_error_variants() {
-        use tokio_tungstenite::tungstenite::error::{Error, ProtocolError, UrlError};
-
-        assert!(matches!(
-            map_tungstenite_error(Error::ConnectionClosed),
-            TransportError::ConnectionClosed { clean: true }
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::AlreadyClosed),
-            TransportError::ConnectionClosed { clean: true }
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::Io(std::io::Error::from(
-                std::io::ErrorKind::UnexpectedEof
-            ))),
-            TransportError::ConnectionClosed { clean: false }
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::Io(std::io::Error::other("e"))),
-            TransportError::Io(_)
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::Protocol(ProtocolError::ResetWithoutClosingHandshake)),
-            TransportError::ConnectionClosed { clean: false }
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::Protocol(ProtocolError::InvalidOpcode(3))),
-            TransportError::ProtocolViolation(_)
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::Url(UrlError::UnableToConnect("x".into()))),
-            TransportError::ProtocolViolation(_)
-        ));
-        assert!(matches!(
-            map_tungstenite_error(Error::Utf8("invalid utf8".into())),
-            TransportError::ProtocolViolation(_)
-        ));
-    }
-
-    #[tokio::test]
-    async fn private_mock_lock_poison_paths_map_to_io() {
-        let driver = MockHttpTransport::new();
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = driver.gets.write().expect("可取得 GET mock 锁");
-            panic!("投毒 GET mock 锁");
-        }));
-        let get_error = driver
-            .execute(HttpRequest {
-                method: "GET".into(),
-                url: "u".into(),
-                headers: Vec::new(),
-                body: None,
-            })
-            .await
-            .expect_err("中毒 GET 锁必须映射为错误");
-        assert!(matches!(get_error, TransportError::Io(_)));
-
-        let driver = MockHttpTransport::new();
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = driver.posts.write().expect("可取得 POST mock 锁");
-            panic!("投毒 POST mock 锁");
-        }));
-        let post_error = driver
-            .execute(HttpRequest {
-                method: "POST".into(),
-                url: "u".into(),
-                headers: Vec::new(),
-                body: None,
-            })
-            .await
-            .expect_err("中毒 POST 锁必须映射为错误");
-        assert!(matches!(post_error, TransportError::Io(_)));
-    }
-}
+mod tests;

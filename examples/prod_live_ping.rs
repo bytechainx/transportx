@@ -1,3 +1,9 @@
+//! 内部生产 live 消费者示例：loopback 真实 HTTP 路径（非 mock、非 dry-run）。
+//! 使用 `ReqwestHttpDriver` 经真实 TCP/HTTP 栈访问本机临时端口，
+//! 验证真实网络传输与错误/响应映射（Q-2=D · 纯 library 最低证据）。
+//!
+//! 运行：`TRANSPORTX_LIVE_PROFILE=production cargo run -p transportx --example prod_live_ping`
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -6,11 +12,6 @@
     reason = "示例程序允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 #![expect(clippy::print_stdout, reason = "示例程序需向标准输出打印演示结果")]
-//! 内部生产 live 消费者示例：loopback 真实 HTTP 路径（非 mock、非 dry-run）。
-//! 使用 `ReqwestHttpDriver` 经真实 TCP/HTTP 栈访问本机临时端口，
-//! 验证真实网络传输与错误/响应映射（Q-2=D · 纯 library 最低证据）。
-//!
-//! 运行：`TRANSPORTX_LIVE_PROFILE=production cargo run -p transportx --example prod_live_ping`
 
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

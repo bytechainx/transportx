@@ -1,14 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
-#![expect(
-    clippy::doc_markdown,
-    reason = "文件头含机器解析的 TDD-PROBE 映射行，需保持原文不插入反引号"
-)]
 //! TDD 行为契约（特性 002）。
 //!
 //! 入口集合 = `specs/features/002-*/contracts/public-api-contract.md` 中 `transportx` 全部入口。
@@ -27,6 +16,18 @@
 //! // TDD-PROBE: parse_retry_after_at | 变异：过去 HTTP-date 返回负值 / panic | 红=parse_retry_after_at_handles_seconds_and_http_date | 绿=parse_retry_after_at_handles_seconds_and_http_date
 //! // TDD-PROBE: is_sensitive_header_name | 变异：判定改为大小写敏感 | 红=sensitive_header_names_are_case_insensitive | 绿=sensitive_header_names_are_case_insensitive
 //! // TDD-PROBE: MockHttpTransport::set_get | 变异：set_get 与 set_post 落入同一张表 | 红=mock_set_get_is_isolated_from_post | 绿=mock_set_get_is_isolated_from_post
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 TDD-PROBE 映射行，需保持原文不插入反引号"
+)]
 
 #[cfg(feature = "ws")]
 use std::net::SocketAddr;

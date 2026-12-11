@@ -1,3 +1,5 @@
+//! 敏感 Debug 脱敏、deadline 默认、body/frame 上限 fail-closed。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! 敏感 Debug 脱敏、deadline 默认、body/frame 上限 fail-closed。
 
 use bytes::Bytes;
 use std::fmt::Write as _;

@@ -1,14 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
-#![expect(
-    clippy::doc_markdown,
-    reason = "文件头含机器解析的 AIDD 元数据行，需保持原文不插入反引号"
-)]
 //! AIDD 对抗 / 边界用例（特性 002）。
 //!
 //! 候选由 AI 生成，逐条人工复核后仅保留「结论=保留」项；丢弃项登记于 PR 描述。
@@ -21,6 +10,18 @@
 //! // AIDD: 代理口令不进 Debug（片段拼接） | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3-17 安全标准 | 结论=保留
 //! // AIDD: 池 max_idle 超 max_pool_size | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3-17 编码标准 fail-closed | 结论=保留
 //! // AIDD: WS 连接非法 URL | 来源=AI | 复核=ZoneCNH/2026-09-22 | 依据=标准.md §3-17 编码标准 失败统一 TransportError | 结论=保留
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 AIDD 元数据行，需保持原文不插入反引号"
+)]
 
 use std::time::{Duration, SystemTime};
 

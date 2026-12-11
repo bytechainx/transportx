@@ -1,3 +1,5 @@
+//! `ReqwestHttpDriver` + `map_reqwest_error` 本地 loopback 测试。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! `ReqwestHttpDriver` + `map_reqwest_error` 本地 loopback 测试。
 
 use bytes::Bytes;
 use std::fmt::Write as _;

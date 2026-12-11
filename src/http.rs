@@ -1,4 +1,8 @@
 //! reqwest 默认 HTTP 驱动。
+// [INPUT]: 依赖 crate 根的 HTTP 边界与 client 子模块的客户端构造入口。
+// [OUTPUT]: 提供 reqwest 驱动、构建配置与重定向策略。
+// [POS]: 执行 HTTP 请求，映射错误并限制请求和响应体大小。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 //!
 //! 公开类型 [`ReqwestHttpDriver`] 经 crate 根 `pub use` 导出，路径与拆分前一致；
 //! 本模块只承载实现，不含边界 trait（见 crate 根的 [`crate::HttpDriver`]）。
@@ -12,10 +16,12 @@ use reqwest::header::HeaderMap;
 use reqwest::{Client, Method};
 
 use crate::{
-    build_reqwest_proxy, parse_retry_after_at, HttpDetailedResponse, HttpDriver, HttpRequest,
-    HttpResponse, ProxyConfig, TlsConfig, TlsMode, TransportError, DEFAULT_MAX_REDIRECTS,
-    DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
+    parse_retry_after_at, HttpDetailedResponse, HttpDriver, HttpRequest, HttpResponse, ProxyConfig,
+    TlsConfig, TransportError, DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
 };
+
+mod client;
 
 /// HTTP 重定向跟随策略。
 #[non_exhaustive]
@@ -233,97 +239,9 @@ impl ReqwestHttpDriver {
             Some(proxy),
         )
     }
+}
 
-    /// 完整构造：超时 / 体限 / TLS / 代理。
-    ///
-    /// # Errors
-    ///
-    /// 当 TLS 或代理配置无效、读取自定义 CA 失败或构建底层 `reqwest::Client` 失败时返回 [`TransportError`]。
-    pub fn builder(
-        timeout: Option<Duration>,
-        max_response_body_bytes: usize,
-        max_request_body_bytes: usize,
-        tls: Option<TlsConfig>,
-        proxy: Option<ProxyConfig>,
-    ) -> Result<Self, TransportError> {
-        Self::from_config(HttpDriverConfig {
-            timeout,
-            max_response_body_bytes,
-            max_request_body_bytes,
-            tls,
-            proxy,
-            ..HttpDriverConfig::default()
-        })
-    }
-
-    /// 从 [`HttpDriverConfig`] 构造驱动（支持独立连接超时、重定向策略与 `.no_proxy()` 隔离）。
-    ///
-    /// # Errors
-    ///
-    /// 当 TLS 或代理配置无效、读取自定义 CA 失败或构建底层 `reqwest::Client` 失败时返回 [`TransportError`]。
-    pub fn from_config(config: HttpDriverConfig) -> Result<Self, TransportError> {
-        let mut builder = Client::builder();
-        if let Some(timeout) = config.timeout {
-            builder = builder.timeout(timeout);
-        }
-        if let Some(connect_timeout) = config.connect_timeout {
-            builder = builder.connect_timeout(connect_timeout);
-        }
-        if let Some(tls) = config.tls {
-            if !tls.sni {
-                return Err(TransportError::ProtocolViolation(
-                    "SNI=false 当前未接线，拒绝静默忽略".into(),
-                ));
-            }
-            match tls.mode {
-                TlsMode::SystemRoots => {}
-                TlsMode::CustomCa { path } => {
-                    let pem = std::fs::read(&path).map_err(|e| {
-                        TransportError::Io(Box::new(std::io::Error::new(
-                            e.kind(),
-                            format!("read custom CA {}: {e}", path.display()),
-                        )))
-                    })?;
-                    // 当前 reqwest TLS 后端的 from_pem 对多数非法输入返回 Ok，
-                    // 真正的编码错误往往在 Client::build。先做 PEM 头校验以便可测失败路径。
-                    let pem_text = std::str::from_utf8(&pem).map_err(|_| {
-                        TransportError::ProtocolViolation("invalid CA pem: not utf-8".into())
-                    })?;
-                    if !pem_text.contains("-----BEGIN CERTIFICATE-----") {
-                        return Err(TransportError::ProtocolViolation(
-                            "invalid CA pem: missing BEGIN CERTIFICATE".into(),
-                        ));
-                    }
-                    // from_pem 在现后端通常延迟到 build 才报告编码错误；若后端在此
-                    // 提前拒绝，也必须返回结构化错误，不能在库代码中 panic。
-                    let cert =
-                        reqwest::Certificate::from_pem(&pem).map_err(map_client_build_error)?;
-                    builder = builder.add_root_certificate(cert);
-                }
-                TlsMode::InsecureDevOnly => {
-                    builder = builder.danger_accept_invalid_certs(true);
-                }
-            }
-        }
-        if config.ignore_env_proxy {
-            builder = builder.no_proxy();
-        }
-        if let Some(proxy_cfg) = config.proxy {
-            builder = builder.proxy(build_reqwest_proxy(&proxy_cfg)?);
-        }
-        let redirect = match config.redirect_policy {
-            RedirectPolicy::None => reqwest::redirect::Policy::none(),
-            RedirectPolicy::Limited(max) => reqwest::redirect::Policy::limited(max),
-        };
-        builder = builder.redirect(redirect);
-        let client = builder.build().map_err(map_client_build_error)?;
-        Ok(Self {
-            client,
-            max_response_body_bytes: config.max_response_body_bytes,
-            max_request_body_bytes: config.max_request_body_bytes,
-        })
-    }
-
+impl ReqwestHttpDriver {
     async fn execute_inner(
         &self,
         request: HttpRequest,

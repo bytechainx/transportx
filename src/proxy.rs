@@ -1,4 +1,8 @@
 //! HTTP 代理配置（密码 Debug 脱敏）。
+// [INPUT]: 依赖 reqwest 的代理构造器和 redaction 的 URL 脱敏。
+// [OUTPUT]: 提供代理配置与 reqwest 代理构造函数。
+// [POS]: 连接驱动的代理配置与 reqwest 的代理构造器。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::fmt;
 
@@ -48,7 +52,7 @@ impl ProxyConfig {
 impl fmt::Debug for ProxyConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProxyConfig")
-            .field("url", &crate::RedactedUrl(&self.url))
+            .field("url", &crate::redaction::RedactedUrl(&self.url))
             .field("username", &self.username)
             .field("password", &self.password.as_ref().map(|_| "***"))
             .finish()

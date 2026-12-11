@@ -1,4 +1,8 @@
 //! 简单连接/客户端池（配置 + 信号量式 checkout）。
+// [INPUT]: 依赖标准库的互斥锁、条件变量和 crate 根的传输错误。
+// [OUTPUT]: 提供池配置、有界客户端池与 RAII 借用。
+// [POS]: 维护空闲对象和已借出许可，归还时唤醒等待者。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -211,7 +215,9 @@ impl<T> HttpClientPool<T> {
     pub fn checked_out(&self) -> usize {
         self.lock_state().checked_out
     }
+}
 
+impl<T> HttpClientPool<T> {
     /// 归还。
     pub fn return_client(&self, item: T) {
         let mut g = self.lock_state();
@@ -232,7 +238,9 @@ impl<T> HttpClientPool<T> {
         }
         self.cvar.notify_one();
     }
+}
 
+impl<T> HttpClientPool<T> {
     /// 兼容借出入口：优先空闲；否则若未达 `max_pool_size` 用 `factory` 创建。
     ///
     /// 达到上限时立即返回 [`TransportError::PoolExhausted`]（临时性错误，可退避后

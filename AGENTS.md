@@ -8,7 +8,7 @@
 
 ## 技术栈
 
-- Rust edition 2021, rust-version 1.77
+- Rust edition 2021, rust-version 1.88
 - 关键依赖: `async-trait`、`bytes`、`futures-util`、`httpdate`、`reqwest` 0.12（rustls-tls, json，default-features = false）、`thiserror` 2、`tokio` 1、`tokio-tungstenite` 0.29（rustls-tls-native-roots）
 - 无 path 依赖；零业务耦合，不依赖 kernel/contracts 等私有 crate，可被任意 Rust 工程复用
 - crate 级 lint：`unwrap_used` / `expect_used` / `panic` / `unreachable` / `todo` / `unimplemented` 全部 `deny`（测试代码经 `cfg_attr(test)` 豁免）
@@ -17,14 +17,16 @@
 
 ```text
 src/
-├── lib.rs  # 传输边界核心：TransportError / HttpRequest / HttpResponse DTO、
-│           # HttpDriver / WsConnector / WsConnection trait、默认上限常量、
-│           # 测试用 MockHttpTransport
-├── http.rs # reqwest 默认驱动：ReqwestHttpDriver 与其错误映射
-├── ws.rs   # tungstenite 默认驱动：TungsteniteWsConnector 与帧级实现
-├── pool.rs # HttpClientPool / SharedHttpClientPool / HttpClientLease / PoolConfig
-├── proxy.rs# ProxyConfig / build_reqwest_proxy（Debug 脱敏）
-└── tls.rs  # TlsConfig / TlsMode
+├── lib.rs         # 传输边界、默认上限、内存 Mock 与公开导出
+├── http.rs        # reqwest 驱动配置、执行与错误映射
+├── http/
+│   └── client.rs  # 将驱动配置应用到 reqwest 客户端
+├── pool.rs        # 有界客户端池与 RAII 借用
+├── proxy.rs       # 代理配置与 reqwest 代理构造
+├── redaction.rs   # HTTP DTO 和代理的 Debug 脱敏
+├── tests.rs       # 驱动构建、错误映射和 Mock 单元测试
+├── tls.rs         # TLS 模式与配置
+└── ws.rs          # tungstenite 连接器与帧级实现
 ```
 
 - 驱动私有类型（`reqwest::Client`、tungstenite stream）封装在 crate 内部，不外泄

@@ -1,3 +1,5 @@
+//! transportx 热路径：MockHttpTransport execute。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -9,7 +11,7 @@
     clippy::print_stdout,
     reason = "基准测试需向标准输出打印耗时与吞吐结果"
 )]
-//! transportx 热路径：MockHttpTransport execute。
+
 use std::hint::black_box;
 use std::time::Instant;
 

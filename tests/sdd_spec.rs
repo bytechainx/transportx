@@ -1,3 +1,11 @@
+//! SDD 规格对照（特性 002）：把 `docs/标准.md` 的每个 `##` 章节条款转成可执行断言。
+//!
+//! 章节与断言函数须与 `docs/标准.md` 的 `##` 章节 1:1（检查器按标题逐字比对）。
+//!
+//! // SPEC-MAP: S-1 | 1. 需求标准 | assert_requirements_standard
+//! // SPEC-MAP: S-2 | 2. 设计标准 | assert_design_standard
+//! // SPEC-MAP: S-3 | 3-17 简写 | assert_condensed_sections
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -9,13 +17,6 @@
     clippy::doc_markdown,
     reason = "文件头含机器解析的 SPEC-MAP 映射行，需保持原文不插入反引号"
 )]
-//! SDD 规格对照（特性 002）：把 `docs/标准.md` 的每个 `##` 章节条款转成可执行断言。
-//!
-//! 章节与断言函数须与 `docs/标准.md` 的 `##` 章节 1:1（检查器按标题逐字比对）。
-//!
-//! // SPEC-MAP: S-1 | 1. 需求标准 | assert_requirements_standard
-//! // SPEC-MAP: S-2 | 2. 设计标准 | assert_design_standard
-//! // SPEC-MAP: S-3 | 3-17 简写 | assert_condensed_sections
 
 use std::time::Duration;
 

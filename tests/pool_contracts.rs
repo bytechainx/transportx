@@ -1,3 +1,5 @@
+//! `HttpClientPool` 公共配置与 RAII lease 合同。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! `HttpClientPool` 公共配置与 RAII lease 合同。
 
 use transportx::{HttpClientPool, PoolConfig, TransportError};
 

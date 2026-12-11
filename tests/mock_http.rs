@@ -1,3 +1,5 @@
+//! `MockHttpTransport` 与 `HttpDriver` 行为测试（纯内存，无网络）。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! `MockHttpTransport` 与 `HttpDriver` 行为测试（纯内存，无网络）。
 
 use bytes::Bytes;
 use std::sync::Arc;

@@ -1,3 +1,5 @@
+//! transportx 公开面：错误、Mock、Reqwest 构造、Tungstenite connector。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! transportx 公开面：错误、Mock、Reqwest 构造、Tungstenite connector。
 
 use bytes::Bytes;
 #[cfg(feature = "ws")]

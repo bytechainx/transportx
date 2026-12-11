@@ -1,3 +1,10 @@
+//! 上游 INFRA-GAP 扩展能力集成测试（均基于本地 loopback，不触外网）：
+//! 1. 可选 `socks` feature 对 `socks5://` / `socks5h://` 的门控与放行
+//! 2. `HttpDriverConfig::ignore_env_proxy` 显式 `.no_proxy()` 阻断隐式环境代理
+//! 3. 独立 `connect_timeout` 与可配置 `RedirectPolicy`（`None` / `Limited`）
+//! 4. 可选 `ws` feature 条件编译
+//! 5. 429 与 503 `Retry-After`（秒数与 HTTP-date）及响应头暴露与 Debug 脱敏
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,12 +12,6 @@
     clippy::unreachable,
     reason = "集成测试夹具允许直接解包与断言"
 )]
-//! 上游 INFRA-GAP 扩展能力集成测试（均基于本地 loopback，不触外网）：
-//! 1. 可选 `socks` feature 对 `socks5://` / `socks5h://` 的门控与放行
-//! 2. `HttpDriverConfig::ignore_env_proxy` 显式 `.no_proxy()` 阻断隐式环境代理
-//! 3. 独立 `connect_timeout` 与可配置 `RedirectPolicy`（`None` / `Limited`）
-//! 4. 可选 `ws` feature 条件编译
-//! 5. 429 与 503 `Retry-After`（秒数与 HTTP-date）及响应头暴露与 Debug 脱敏
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};

@@ -1,14 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
-#![expect(
-    clippy::missing_assert_message,
-    reason = "E2E 分阶段测试辅助函数中的断言由阶段上下文提供语义"
-)]
 //! E2E（transportx）：端到端执行**全部**公开接口，不依赖任何外部真服务。
 //!
 //! 本仓是「驱动无关的传输边界」：对外行为落在**边界契约**上，而不是某个具体厂商端点。
@@ -31,6 +20,13 @@
 //! node scripts/verify-e2e-coverage.mjs transportx --no-coverage
 //! ```
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -339,16 +335,25 @@ fn phase_tls() {
     hit("field", "TlsConfig::sni");
 
     let system = TlsConfig::system_roots();
-    assert!(matches!(system.mode, TlsMode::SystemRoots));
+    assert!(
+        matches!(system.mode, TlsMode::SystemRoots),
+        "默认使用系统根证书"
+    );
     assert!(system.sni, "默认必须启用 SNI");
-    assert!(!system.is_insecure());
+    assert!(!system.is_insecure(), "系统根证书模式须校验证书");
 
     let custom = TlsConfig::custom_ca(PathBuf::from("/etc/ssl/custom.pem"));
-    assert!(matches!(custom.mode, TlsMode::CustomCa { .. }));
+    assert!(
+        matches!(custom.mode, TlsMode::CustomCa { .. }),
+        "自定义 CA 模式应记录证书来源"
+    );
 
     let insecure = TlsConfig::insecure_dev_only();
-    assert!(matches!(insecure.mode, TlsMode::InsecureDevOnly));
-    assert!(insecure.is_insecure());
+    assert!(
+        matches!(insecure.mode, TlsMode::InsecureDevOnly),
+        "开发模式应选择 InsecureDevOnly"
+    );
+    assert!(insecure.is_insecure(), "开发模式须标记为不安全");
 }
 
 /// 代理：认证与非认证两条构造路径，外加 reqwest 转换。
@@ -363,15 +368,22 @@ fn phase_proxy() {
     hit("fn", "build_reqwest_proxy");
 
     let plain = ProxyConfig::new("http://proxy.local:8080");
-    assert_eq!(plain.url, "http://proxy.local:8080");
-    assert!(!plain.has_auth());
-    assert!(plain.username.is_none() && plain.password.is_none());
+    assert_eq!(plain.url, "http://proxy.local:8080", "无认证代理应保留 URL");
+    assert!(!plain.has_auth(), "无凭据时应关闭代理认证");
+    assert!(
+        plain.username.is_none() && plain.password.is_none(),
+        "无认证代理的凭据应为空"
+    );
 
     let auth = ProxyConfig::with_auth("http://proxy.local:8080", "user", "pa55");
-    assert_eq!(auth.username.as_deref(), Some("user"));
-    assert_eq!(auth.password.as_deref(), Some("pa55"));
-    assert!(auth.has_auth());
-    assert!(build_reqwest_proxy(&auth).is_ok());
+    assert_eq!(
+        auth.username.as_deref(),
+        Some("user"),
+        "认证代理应记录用户名"
+    );
+    assert_eq!(auth.password.as_deref(), Some("pa55"), "认证代理应记录密码");
+    assert!(auth.has_auth(), "配置凭据后应开启代理认证");
+    assert!(build_reqwest_proxy(&auth).is_ok(), "合法认证代理应可转换");
     assert!(
         !format!("{auth:?}").contains("pa55"),
         "代理口令不得进 Debug"
@@ -390,9 +402,9 @@ fn phase_pool() {
     hit("type", "SharedHttpClientPool");
 
     let ok = PoolConfig::new(8, 2);
-    assert_eq!(ok.max_pool_size, 8);
-    assert_eq!(ok.max_idle, 2);
-    assert!(ok.validate().is_ok());
+    assert_eq!(ok.max_pool_size, 8, "池配置应保留容量");
+    assert_eq!(ok.max_idle, 2, "池配置应保留空闲上限");
+    assert!(ok.validate().is_ok(), "合法池配置应通过校验");
 
     let bad = PoolConfig::new(0, 0);
     assert!(bad.validate().is_err(), "非法池配置必须 fail-closed");
@@ -440,18 +452,22 @@ async fn phase_http() {
         headers: vec![("authorization".to_owned(), "Bearer x".to_owned())],
         body: None,
     };
-    assert_eq!(get.method, "GET");
-    assert_eq!(get.url, "https://example.invalid/get");
-    assert_eq!(get.headers.len(), 1);
-    assert!(get.body.is_none());
+    assert_eq!(get.method, "GET", "请求应保留 GET 方法");
+    assert_eq!(get.url, "https://example.invalid/get", "请求应保留完整 URL");
+    assert_eq!(get.headers.len(), 1, "请求应包含认证头");
+    assert!(get.body.is_none(), "GET 请求体应为空");
     assert!(
         !format!("{get:?}").contains("Bearer x"),
         "敏感 header 值不得进 Debug"
     );
 
     let response: HttpResponse = driver.execute(get).await.expect("GET 必须成功");
-    assert_eq!(response.status, 200);
-    assert_eq!(response.body, Bytes::from_static(b"ok"));
+    assert_eq!(response.status, 200, "GET 状态应为 200");
+    assert_eq!(
+        response.body,
+        Bytes::from_static(b"ok"),
+        "GET 应返回预置响应体"
+    );
 
     let post = HttpRequest {
         method: "POST".to_owned(),
@@ -460,9 +476,17 @@ async fn phase_http() {
         body: Some(Bytes::from_static(b"payload")),
     };
     let created = driver.execute(post).await.expect("POST 必须成功");
-    assert_eq!(created.status, 200);
-    assert_eq!(created.body, Bytes::from_static(b"created"));
+    assert_eq!(created.status, 200, "POST 状态应为 200");
+    assert_eq!(
+        created.body,
+        Bytes::from_static(b"created"),
+        "POST 应返回预置响应体"
+    );
 
+    verify_detailed_response(&driver).await;
+}
+
+async fn verify_detailed_response(driver: &MockHttpTransport) {
     let detailed: HttpDetailedResponse = driver
         .execute_detailed(HttpRequest {
             method: "GET".to_owned(),
@@ -472,14 +496,29 @@ async fn phase_http() {
         })
         .await
         .expect("execute_detailed 必须成功");
-    assert_eq!(detailed.status, 200);
-    assert_eq!(detailed.headers, Vec::<(String, String)>::new());
-    assert!(detailed.retry_after.is_none());
-    assert!(detailed.header("content-type").is_none());
-    assert_eq!(detailed.body, Bytes::from_static(b"ok"));
+    assert_eq!(detailed.status, 200, "详细响应应保留状态码");
+    assert_eq!(
+        detailed.headers,
+        Vec::<(String, String)>::new(),
+        "默认详细响应不含响应头"
+    );
+    assert!(detailed.retry_after.is_none(), "默认详细响应不含重试时长");
+    assert!(
+        detailed.header("content-type").is_none(),
+        "缺失的响应头应返回 None"
+    );
+    assert_eq!(
+        detailed.body,
+        Bytes::from_static(b"ok"),
+        "详细响应应保留响应体"
+    );
     let downgraded = detailed.into_response();
-    assert_eq!(downgraded.status, 200);
-    assert_eq!(downgraded.body, Bytes::from_static(b"ok"));
+    assert_eq!(downgraded.status, 200, "转换后应保留状态码");
+    assert_eq!(
+        downgraded.body,
+        Bytes::from_static(b"ok"),
+        "转换后应保留响应体"
+    );
 }
 
 /// 真实驱动只做离线构造：不发连接，但把每条构造路径都走一遍。
@@ -521,31 +560,69 @@ fn phase_real_drivers() {
         .with_proxy(ProxyConfig::new("http://proxy.local:8080"))
         .with_ignore_env_proxy(true)
         .with_redirect_policy(RedirectPolicy::Limited(3));
-    assert_eq!(cfg.timeout, Some(Duration::from_secs(5)));
-    assert_eq!(cfg.connect_timeout, Some(Duration::from_secs(2)));
-    assert_eq!(cfg.max_response_body_bytes, 1024);
-    assert_eq!(cfg.max_request_body_bytes, 1024);
-    assert!(cfg.tls.is_some());
-    assert!(cfg.proxy.is_some());
-    assert!(cfg.ignore_env_proxy);
-    assert_eq!(cfg.redirect_policy, RedirectPolicy::Limited(3));
-    assert!(ReqwestHttpDriver::from_config(cfg).is_ok());
+    assert_eq!(
+        cfg.timeout,
+        Some(Duration::from_secs(5)),
+        "配置应保留请求总超时"
+    );
+    assert_eq!(
+        cfg.connect_timeout,
+        Some(Duration::from_secs(2)),
+        "配置应保留连接超时"
+    );
+    assert_eq!(cfg.max_response_body_bytes, 1024, "配置应保留响应体上限");
+    assert_eq!(cfg.max_request_body_bytes, 1024, "配置应保留请求体上限");
+    assert!(cfg.tls.is_some(), "配置应保留 TLS 模式");
+    assert!(cfg.proxy.is_some(), "配置应保留显式代理");
+    assert!(cfg.ignore_env_proxy, "配置应忽略环境代理");
+    assert_eq!(
+        cfg.redirect_policy,
+        RedirectPolicy::Limited(3),
+        "配置应限制重定向次数"
+    );
+    assert!(
+        ReqwestHttpDriver::from_config(cfg).is_ok(),
+        "完整配置应可构造驱动"
+    );
 
     let no_redirect_cfg = HttpDriverConfig::new()
         .with_ignore_env_proxy(true)
         .with_redirect_policy(RedirectPolicy::None);
-    assert_eq!(no_redirect_cfg.redirect_policy, RedirectPolicy::None);
-    assert!(ReqwestHttpDriver::from_config(no_redirect_cfg).is_ok());
+    assert_eq!(
+        no_redirect_cfg.redirect_policy,
+        RedirectPolicy::None,
+        "应保留禁用重定向的配置"
+    );
+    assert!(
+        ReqwestHttpDriver::from_config(no_redirect_cfg).is_ok(),
+        "禁用重定向的配置应可构造驱动"
+    );
 
-    assert!(ReqwestHttpDriver::new().is_ok());
-    assert!(ReqwestHttpDriver::with_timeout(Some(Duration::from_secs(5))).is_ok());
+    verify_driver_constructors();
+}
+
+fn verify_driver_constructors() {
+    assert!(ReqwestHttpDriver::new().is_ok(), "默认驱动应可构造");
+    assert!(
+        ReqwestHttpDriver::with_timeout(Some(Duration::from_secs(5))).is_ok(),
+        "指定总超时应可构造驱动"
+    );
     assert!(
         ReqwestHttpDriver::with_limits(Some(Duration::from_secs(5)), 1024, 1024).is_ok(),
         "显式限制构造必须成功"
     );
-    assert!(ReqwestHttpDriver::with_tls(TlsConfig::system_roots()).is_ok());
-    assert!(ReqwestHttpDriver::with_proxy(ProxyConfig::new("http://proxy.local:8080")).is_ok());
-    assert!(ReqwestHttpDriver::builder(None, 1024, 1024, None, None).is_ok());
+    assert!(
+        ReqwestHttpDriver::with_tls(TlsConfig::system_roots()).is_ok(),
+        "指定系统根证书应可构造驱动"
+    );
+    assert!(
+        ReqwestHttpDriver::with_proxy(ProxyConfig::new("http://proxy.local:8080")).is_ok(),
+        "指定代理应可构造驱动"
+    );
+    assert!(
+        ReqwestHttpDriver::builder(None, 1024, 1024, None, None).is_ok(),
+        "完整构造入口应接受合法参数"
+    );
 
     #[cfg(feature = "ws")]
     {
@@ -582,14 +659,31 @@ fn phase_constants_and_free_fns() {
     }
 
     hit("fn", "is_sensitive_header_name");
-    assert!(is_sensitive_header_name("Authorization"));
-    assert!(is_sensitive_header_name("X-Auth-Token"));
-    assert!(!is_sensitive_header_name("content-type"));
+    assert!(
+        is_sensitive_header_name("Authorization"),
+        "Authorization 应判为敏感头"
+    );
+    assert!(
+        is_sensitive_header_name("X-Auth-Token"),
+        "含 token 的头应判为敏感"
+    );
+    assert!(
+        !is_sensitive_header_name("content-type"),
+        "Content-Type 应判为普通头"
+    );
 
     hit("fn", "parse_retry_after_at");
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
-    assert_eq!(parse_retry_after_at("7", now), Some(Duration::from_secs(7)));
-    assert_eq!(parse_retry_after_at("not-a-date", now), None);
+    assert_eq!(
+        parse_retry_after_at("7", now),
+        Some(Duration::from_secs(7)),
+        "整数秒应解析为等待时长"
+    );
+    assert_eq!(
+        parse_retry_after_at("not-a-date", now),
+        None,
+        "非法日期应返回 None"
+    );
 }
 
 /// WS 边界：连接 → 发送 → 接收 → 关闭，走完整帧级生命周期。
@@ -612,7 +706,8 @@ async fn phase_ws() {
         .expect("send_frame 必须成功");
     assert_eq!(
         boxed.next_frame().await.expect("next_frame 必须成功"),
-        Some(Bytes::from_static(b"client-frame"))
+        Some(Bytes::from_static(b"client-frame")),
+        "连接后应收到发送的帧"
     );
     boxed.close().await.expect("close 必须成功");
 
@@ -623,7 +718,8 @@ async fn phase_ws() {
         .expect("send_frame 必须成功");
     assert_eq!(
         direct.next_frame().await.expect("next_frame 必须成功"),
-        Some(Bytes::from_static(b"roundtrip"))
+        Some(Bytes::from_static(b"roundtrip")),
+        "直接发送后应收到相同的帧"
     );
     direct.close().await.expect("close 必须成功");
     assert!(direct.closed, "close 后必须置关闭标记");

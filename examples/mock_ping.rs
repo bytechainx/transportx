@@ -1,3 +1,5 @@
+//! 消费方示例：使用 `MockHttpTransport` 执行一次真实公开 API 调用并断言返回体。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -6,7 +8,6 @@
     reason = "示例程序允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 #![expect(clippy::print_stdout, reason = "示例程序需向标准输出打印演示结果")]
-//! 消费方示例：使用 `MockHttpTransport` 执行一次真实公开 API 调用并断言返回体。
 
 use bytes::Bytes;
 use transportx::{HttpDriver, HttpRequest, MockHttpTransport};
