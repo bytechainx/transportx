@@ -64,6 +64,51 @@ fn with_tls_custom_ca_missing_and_valid() {
 }
 
 #[test]
+fn with_tls_custom_ca_pem_accepts_valid_roots_and_redacts_debug() {
+    let pem = include_bytes!("../tests/fixtures/test-ca.pem.fixture");
+    let tls = TlsConfig::custom_ca_pem([pem.as_slice(), pem.as_slice()].concat());
+    let debug = format!("{tls:?}");
+    assert!(tls.sni);
+    assert!(!tls.is_insecure());
+    assert_eq!(
+        debug,
+        format!(
+            "TlsConfig {{ mode: CustomCaPem {{ bytes: {} }}, sni: true }}",
+            pem.len() * 2
+        )
+    );
+    ReqwestHttpDriver::with_tls(tls).expect("有效 PEM 证书包可加入根证书库");
+}
+
+#[test]
+fn with_tls_custom_ca_pem_rejects_missing_or_invalid_certificates() {
+    for pem in [
+        b"".as_slice(),
+        b"invalid-pem",
+        b"\xFF",
+        b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+        b"-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n",
+        b"-----BEGIN CERTIFICATE-----\nYWJj\n",
+    ] {
+        let error = ReqwestHttpDriver::with_tls(TlsConfig::custom_ca_pem(pem))
+            .expect_err("无效 PEM 必须导致驱动构建失败");
+        assert!(matches!(
+            error,
+            TransportError::ProtocolViolation(_) | TransportError::Io(_)
+        ));
+    }
+}
+
+#[test]
+fn with_tls_custom_ca_pem_rejects_invalid_second_certificate() {
+    let valid_pem = include_bytes!("../tests/fixtures/test-ca.pem.fixture");
+    let invalid_der_pem = b"-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n";
+    let pem = [valid_pem.as_slice(), invalid_der_pem.as_slice()].concat();
+    ReqwestHttpDriver::with_tls(TlsConfig::custom_ca_pem(pem))
+        .expect_err("第二张证书的 DER 损坏必须导致整个驱动构建失败");
+}
+
+#[test]
 fn with_proxy_and_builder_combo() {
     let _ = ReqwestHttpDriver::with_proxy(ProxyConfig::new("http://127.0.0.1:9")).expect("proxy");
     let _ = ReqwestHttpDriver::builder(
@@ -78,6 +123,34 @@ fn with_proxy_and_builder_combo() {
         )),
     )
     .expect("builder combo");
+}
+
+#[test]
+fn request_builder_marks_authorization_sensitive() {
+    let driver = ReqwestHttpDriver::new().expect("驱动应可构造");
+    let request = driver
+        .build_request(HttpRequest {
+            method: "GET".into(),
+            url: "https://example.com/".into(),
+            headers: vec![
+                ("aUtHoRiZaTiOn".into(), "Bearer first".into()),
+                ("Authorization".into(), "Bearer second".into()),
+            ],
+            body: None,
+        })
+        .expect("请求头应可构造");
+    let values: Vec<_> = request
+        .headers()
+        .get_all(reqwest::header::AUTHORIZATION)
+        .iter()
+        .collect();
+    assert_eq!(values.len(), 2, "重复的 Authorization 头应按原顺序追加");
+    assert_eq!(values[0].as_bytes(), b"Bearer first", "应保留首值");
+    assert_eq!(values[1].as_bytes(), b"Bearer second", "应保留次值");
+    assert!(
+        values.iter().all(|value| value.is_sensitive()),
+        "所有 Authorization 值都应标记为敏感"
+    );
 }
 
 #[test]

@@ -1,4 +1,8 @@
 //! 敏感 Debug 脱敏、deadline 默认、body/frame 上限 fail-closed。
+// [INPUT]: 依赖公开 HTTP 和 WebSocket 驱动 API 及本地回环服务端。
+// [OUTPUT]: 提供体积上限、超时和调试脱敏回归测试。
+// [POS]: 验证默认传输约束和逐请求上限。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 #![allow(
     clippy::unwrap_used,
@@ -12,46 +16,70 @@ use bytes::Bytes;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::thread;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
 use transportx::{
-    is_sensitive_header_name, HttpDriver, HttpRequest, HttpResponse, ProxyConfig,
+    is_sensitive_header_name, HttpDriver, HttpDriverConfig, HttpRequest, HttpResponse, ProxyConfig,
     ReqwestHttpDriver, TlsConfig, TlsMode, TransportError, DEFAULT_MAX_REQUEST_BODY_BYTES,
     DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
 };
 #[cfg(feature = "ws")]
 use transportx::{TungsteniteWsConnector, WsConnector};
 
-fn spawn_stalling_chunked_server(
-    first_chunk: &'static [u8],
-    second_chunk: &'static [u8],
-) -> SocketAddr {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+const LARGE_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+enum ChunkedEnding {
+    Complete,
+    Stall,
+}
+
+async fn spawn_chunked_server(
+    payload_bytes: usize,
+    chunk_bytes: usize,
+    ending: ChunkedEnding,
+) -> (HttpRequest, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buf = [0_u8; 4096];
-        let _ = stream.read(&mut buf);
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0_u8; 4096];
+        assert!(
+            stream.read(&mut request).await.unwrap() > 0,
+            "服务端收到请求后才能发送分块响应"
+        );
         stream
             .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .await
             .unwrap();
-        stream
-            .write_all(format!("{:X}\r\n", first_chunk.len()).as_bytes())
-            .unwrap();
-        stream.write_all(first_chunk).unwrap();
-        stream.write_all(b"\r\n").unwrap();
-        stream.flush().unwrap();
-        thread::sleep(Duration::from_millis(20));
-        stream
-            .write_all(format!("{:X}\r\n", second_chunk.len()).as_bytes())
-            .unwrap();
-        stream.write_all(second_chunk).unwrap();
-        stream.write_all(b"\r\n").unwrap();
-        stream.flush().unwrap();
-        thread::sleep(Duration::from_secs(2));
-        let _ = stream.write_all(b"0\r\n\r\n");
+        let payload = vec![b'x'; chunk_bytes];
+        let mut remaining = payload_bytes;
+        while remaining > 0 {
+            let len = remaining.min(chunk_bytes);
+            stream
+                .write_all(format!("{len:X}\r\n").as_bytes())
+                .await
+                .unwrap();
+            stream.write_all(&payload[..len]).await.unwrap();
+            stream.write_all(b"\r\n").await.unwrap();
+            remaining -= len;
+        }
+        match ending {
+            ChunkedEnding::Complete => stream.write_all(b"0\r\n\r\n").await.unwrap(),
+            // 无结束块，客户端越界即返回才会在测试超时前完成。
+            ChunkedEnding::Stall => std::future::pending::<()>().await,
+        }
     });
-    addr
+    let request = HttpRequest {
+        method: "GET".into(),
+        url: format!("http://{addr}/chunked"),
+        headers: vec![],
+        body: None,
+    };
+    (request, server)
 }
 
 fn spawn_http_server(
@@ -278,32 +306,108 @@ async fn response_body_over_limit_fail_closed() {
 
 #[tokio::test]
 async fn chunked_response_stops_at_first_cumulative_overflow() {
-    let addr = spawn_stalling_chunked_server(b"12345", b"6789");
     let driver =
-        ReqwestHttpDriver::with_limits(Some(Duration::from_secs(5)), 8, 1024).expect("驱动可构造");
-    let result = tokio::time::timeout(
-        Duration::from_millis(500),
-        driver.execute(HttpRequest {
-            method: "GET".into(),
-            url: format!("http://{addr}/chunked"),
-            headers: vec![],
-            body: None,
-        }),
+        ReqwestHttpDriver::from_config(HttpDriverConfig::new().with_ignore_env_proxy(true))
+            .expect("驱动可构造");
+    for (limit, chunk_bytes) in [(8, 4), (LARGE_RESPONSE_BYTES, 64 * 1024)] {
+        let (request, server) =
+            spawn_chunked_server(limit + 1, chunk_bytes, ChunkedEnding::Stall).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            driver.execute_detailed_with_limit(request, NonZeroUsize::new(limit)),
+        )
+        .await;
+        server.abort();
+        let error = result
+            .expect("越界后必须立即中止，无需等待结束块")
+            .expect_err("超限的分块响应体必须被拒绝");
+        assert!(
+            matches!(error, TransportError::PayloadTooLarge {
+                kind: "response_body", limit: actual_limit, got
+            } if actual_limit == limit && got == limit + 1),
+            "实际错误：{error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn chunked_response_accepts_exactly_configured_64_mib() {
+    let driver = ReqwestHttpDriver::from_config(
+        HttpDriverConfig::new()
+            .with_limits(LARGE_RESPONSE_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES)
+            .with_ignore_env_proxy(true),
     )
-    .await
-    .expect("累计越界后必须立即中止，不能等待 chunked 响应结束");
-    let error = result.expect_err("chunked 响应体必须被拒绝");
-    assert!(
-        matches!(
-            error,
-            TransportError::PayloadTooLarge {
-                kind: "response_body",
-                limit: 8,
-                got: 9
-            }
-        ),
-        "实际错误：{error:?}"
-    );
+    .expect("64 MiB 驱动可构造");
+    let (request, server) =
+        spawn_chunked_server(LARGE_RESPONSE_BYTES, 64 * 1024, ChunkedEnding::Complete).await;
+    let response = driver
+        .execute_detailed_with_limit(request, None)
+        .await
+        .expect("接受恰好 64 MiB 的分块响应体");
+    assert_eq!(response.body.len(), LARGE_RESPONSE_BYTES);
+    server.await.expect("服务端完整发送结束块");
+}
+
+#[tokio::test]
+async fn chunked_response_accepts_exactly_64_mib_with_request_override() {
+    let config = HttpDriverConfig::new().with_ignore_env_proxy(true);
+    assert_eq!(config.max_response_body_bytes, 16 * 1024 * 1024);
+    let driver = ReqwestHttpDriver::from_config(config).expect("默认上限的驱动可构造");
+    let (request, server) =
+        spawn_chunked_server(LARGE_RESPONSE_BYTES, 64 * 1024, ChunkedEnding::Complete).await;
+    let response = driver
+        .execute_detailed_with_limit(request, NonZeroUsize::new(LARGE_RESPONSE_BYTES))
+        .await
+        .expect("逐请求上限接受恰好 64 MiB 的分块响应体");
+    assert_eq!(response.body.len(), LARGE_RESPONSE_BYTES);
+    server.await.expect("服务端完整发送结束块");
+}
+
+#[tokio::test]
+async fn response_limit_override_applies_to_content_length_for_one_request() {
+    let driver =
+        ReqwestHttpDriver::from_config(HttpDriverConfig::new().with_ignore_env_proxy(true))
+            .expect("驱动可构造");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        assert!(stream.read(&mut request).await.unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n")
+            .await
+            .unwrap();
+        std::future::pending::<()>().await;
+    });
+    let mut request = HttpRequest {
+        method: "GET".into(),
+        url: format!("http://{addr}/"),
+        headers: vec![],
+        body: None,
+    };
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        driver.execute_detailed_with_limit(request.clone(), NonZeroUsize::new(8)),
+    )
+    .await;
+    server.abort();
+    let error = result
+        .expect("预检无需读取响应体")
+        .expect_err("声明长度超过逐请求上限");
+    assert!(matches!(
+        error,
+        TransportError::PayloadTooLarge {
+            kind: "response_body",
+            limit: 8,
+            got: 9
+        }
+    ));
+    let expected = b"123456789";
+    let addr = spawn_http_server("HTTP/1.1 200 OK", &[], expected);
+    request.url = format!("http://{addr}/");
+    let response = driver.execute(request).await.expect("下一请求沿用驱动上限");
+    assert_eq!(response.body.as_ref(), expected);
 }
 
 #[cfg(feature = "ws")]
@@ -311,8 +415,6 @@ async fn chunked_response_stops_at_first_cumulative_overflow() {
 async fn ws_send_frame_over_limit_fail_closed() {
     // 本地 echo 服务：accept + websocket handshake 太重；只测 connect 前 send 路径
     // 通过已连接 mock 不可用 → 使用真实 loopback 最小 WS 服务。
-    use tokio::net::TcpListener;
-
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -348,8 +450,6 @@ async fn ws_send_frame_over_limit_fail_closed() {
 #[cfg(feature = "ws")]
 #[tokio::test]
 async fn ws_connect_timeout_maps_to_connect_timeout() {
-    use tokio::net::TcpListener;
-
     // TCP 已在本地建立，但服务端永不返回 WebSocket 握手，精确覆盖握手 deadline。
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

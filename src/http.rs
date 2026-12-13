@@ -1,6 +1,6 @@
 //! reqwest 默认 HTTP 驱动。
-// [INPUT]: 依赖 crate 根的 HTTP 边界与 client 子模块的客户端构造入口。
-// [OUTPUT]: 提供 reqwest 驱动、构建配置与重定向策略。
+// [INPUT]: 依赖 crate 根的 HTTP 边界与 client、response 子模块。
+// [OUTPUT]: 提供默认 HTTP 驱动、可单独读取的响应头和有界响应体。
 // [POS]: 执行 HTTP 请求，映射错误并限制请求和响应体大小。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 //!
@@ -8,20 +8,25 @@
 //! 本模块只承载实现，不含边界 trait（见 crate 根的 [`crate::HttpDriver`]）。
 
 use std::fmt;
-use std::time::{Duration, SystemTime};
+use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use reqwest::header::HeaderMap;
-use reqwest::{Client, Method};
+use reqwest::header::{HeaderValue, AUTHORIZATION};
+use reqwest::{Client, Method, Request};
 
 use crate::{
-    parse_retry_after_at, HttpDetailedResponse, HttpDriver, HttpRequest, HttpResponse, ProxyConfig,
-    TlsConfig, TransportError, DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_REQUEST_BODY_BYTES,
+    HttpDetailedResponse, HttpDriver, HttpRequest, HttpResponse, ProxyConfig, TlsConfig,
+    TransportError, DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_REQUEST_BODY_BYTES,
     DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_REQUEST_TIMEOUT,
 };
 
 mod client;
+mod response;
+
+use response::HeaderCapture;
+pub use response::{HttpResponseWithHeaders, PendingHttpResponse};
 
 /// HTTP 重定向跟随策略。
 #[non_exhaustive]
@@ -242,11 +247,81 @@ impl ReqwestHttpDriver {
 }
 
 impl ReqwestHttpDriver {
-    async fn execute_inner(
+    /// 发送请求并交付响应头，之后可按需读取同一响应的体。
+    ///
+    /// 所有已收到的 HTTP 状态码均可交付，包括 429。读头和读体共用原请求的总超时。
+    ///
+    /// # Errors
+    ///
+    /// 请求无效、请求体超限、连接或发送失败、读头超时时返回 [`TransportError`]。
+    pub async fn send_head(
         &self,
         request: HttpRequest,
-        capture: HeaderCapture,
+    ) -> Result<PendingHttpResponse, TransportError> {
+        let request = self.build_request(request)?;
+        let response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(map_reqwest_error)?;
+        Ok(PendingHttpResponse::new(
+            response,
+            self.max_response_body_bytes,
+        ))
+    }
+
+    /// 执行请求并返回详细响应，可为本次请求指定响应体上限（字节）。
+    ///
+    /// `None` 沿用驱动配置。`Some` 替换本次响应体上限，同时用于
+    /// `Content-Length` 预检和分块读取。默认驱动上限为 16 MiB。
+    ///
+    /// HTTP 429 在读体前返回状态码、响应头和空响应体。
+    /// 通过 [`HttpDetailedResponse::header`] 读取 `Retry-After` 的文本值。
+    /// 原始字节可通过 [`Self::execute_with_raw_retry_after`] 读取。
+    ///
+    /// # Errors
+    ///
+    /// 传输失败、请求无效或载荷超限时返回 [`TransportError`]。
+    pub async fn execute_detailed_with_limit(
+        &self,
+        request: HttpRequest,
+        max_response_bytes: Option<NonZeroUsize>,
     ) -> Result<HttpDetailedResponse, TransportError> {
+        self.send_head(request)
+            .await?
+            .into_legacy_response(
+                HeaderCapture::CollectIncludingRateLimited,
+                max_response_bytes,
+            )
+            .await
+    }
+
+    /// 执行请求并返回详细响应及首个 `Retry-After` 头值的原始字节。
+    ///
+    /// 响应体上限和 HTTP 429 行为与 [`Self::execute_detailed_with_limit`] 一致。
+    /// 头名匹配忽略大小写。缺少该头时原始字节为 `None`。
+    /// 非 UTF-8 值仍返回 `Some`，HTTP 429 或 503 的 `retry_after` 为 `None`。
+    ///
+    /// # Errors
+    ///
+    /// 传输失败、请求无效或载荷超限时返回 [`TransportError`]。
+    pub async fn execute_with_raw_retry_after(
+        &self,
+        request: HttpRequest,
+        max_response_bytes: Option<NonZeroUsize>,
+    ) -> Result<(HttpDetailedResponse, Option<Bytes>), TransportError> {
+        let response = self.send_head(request).await?;
+        let raw_retry_after = response.retry_after_raw().map(Bytes::copy_from_slice);
+        let detailed = response
+            .into_legacy_response(
+                HeaderCapture::CollectIncludingRateLimited,
+                max_response_bytes,
+            )
+            .await?;
+        Ok((detailed, raw_retry_after))
+    }
+
+    pub(crate) fn build_request(&self, request: HttpRequest) -> Result<Request, TransportError> {
         if let Some(ref body) = request.body {
             if self.max_request_body_bytes > 0 && body.len() > self.max_request_body_bytes {
                 return Err(TransportError::PayloadTooLarge {
@@ -260,78 +335,21 @@ impl ReqwestHttpDriver {
             .map_err(|error| TransportError::ProtocolViolation(error.to_string()))?;
         let mut builder = self.client.request(method, &request.url);
         for (name, value) in request.headers {
-            builder = builder.header(name, value);
+            builder = if name.eq_ignore_ascii_case(AUTHORIZATION.as_str()) {
+                let mut value = HeaderValue::try_from(value).map_err(|_| {
+                    TransportError::ProtocolViolation("Authorization 头包含非法字节".into())
+                })?;
+                value.set_sensitive(true);
+                builder.header(AUTHORIZATION, value)
+            } else {
+                builder.header(name, value)
+            };
         }
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let request = builder.build().map_err(map_reqwest_error)?;
-        let mut response = self
-            .client
-            .execute(request)
-            .await
-            .map_err(map_reqwest_error)?;
-        let status = response.status().as_u16();
-        let retry_after = matches!(status, 429 | 503)
-            .then(|| extract_retry_after(response.headers(), SystemTime::now()))
-            .flatten();
-        if status == 429 {
-            return Err(TransportError::RateLimited { retry_after });
-        }
-        let headers = match capture {
-            HeaderCapture::Skip => Vec::new(),
-            HeaderCapture::Collect => response
-                .headers()
-                .iter()
-                .filter_map(|(name, value)| {
-                    value
-                        .to_str()
-                        .ok()
-                        .map(|v| (name.as_str().to_owned(), v.to_owned()))
-                })
-                .collect(),
-        };
-        if let Some(cl) = response.content_length() {
-            let cl = usize::try_from(cl).unwrap_or(usize::MAX);
-            if self.max_response_body_bytes > 0 && cl > self.max_response_body_bytes {
-                return Err(TransportError::PayloadTooLarge {
-                    kind: "response_body",
-                    limit: self.max_response_body_bytes,
-                    got: cl,
-                });
-            }
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
-            let got = body.len().saturating_add(chunk.len());
-            if self.max_response_body_bytes > 0 && got > self.max_response_body_bytes {
-                return Err(TransportError::PayloadTooLarge {
-                    kind: "response_body",
-                    limit: self.max_response_body_bytes,
-                    got,
-                });
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(HttpDetailedResponse {
-            status,
-            headers,
-            body: Bytes::from(body),
-            retry_after,
-        })
+        builder.build().map_err(map_reqwest_error)
     }
-}
-
-enum HeaderCapture {
-    Skip,
-    Collect,
-}
-
-fn extract_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
-    headers
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| parse_retry_after_at(value, now))
 }
 
 /// `ClientBuilder::build` 失败映射（构建期错误统一为 Io）。
@@ -346,10 +364,9 @@ pub(crate) struct ReqwestErrorFlags {
     pub(crate) is_connect: bool,
 }
 
-/// 将 reqwest 错误映射为 [`TransportError`]。
-///
-/// 仅在 crate 内复用，保持构建请求、执行请求和读取响应的映射一致。
+/// 将请求构建、连接、发送或读头阶段的 reqwest 错误映射为 [`TransportError`]。
 pub(crate) fn map_reqwest_error(error: reqwest::Error) -> TransportError {
+    let error = error.without_url();
     let flags = ReqwestErrorFlags {
         is_timeout: error.is_timeout(),
         is_connect: error.is_connect(),
@@ -376,7 +393,9 @@ pub(crate) fn classify_reqwest_timeout(flags: ReqwestErrorFlags) -> Option<Trans
 #[async_trait]
 impl HttpDriver for ReqwestHttpDriver {
     async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-        self.execute_inner(request, HeaderCapture::Skip)
+        self.send_head(request)
+            .await?
+            .into_legacy_response(HeaderCapture::Skip, None)
             .await
             .map(HttpDetailedResponse::into_response)
     }
@@ -385,6 +404,9 @@ impl HttpDriver for ReqwestHttpDriver {
         &self,
         request: HttpRequest,
     ) -> Result<HttpDetailedResponse, TransportError> {
-        self.execute_inner(request, HeaderCapture::Collect).await
+        self.send_head(request)
+            .await?
+            .into_legacy_response(HeaderCapture::Collect, None)
+            .await
     }
 }

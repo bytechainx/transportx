@@ -46,7 +46,7 @@
 //!     })
 //!     .await?;
 //!
-//! assert_eq!(response.status, 200);
+//! assert_eq!(response.status, 200, "已登记的 GET 应返回 200");
 //! # Ok(())
 //! # }
 //! ```
@@ -79,7 +79,10 @@ mod redaction;
 mod tls;
 #[cfg(feature = "ws")]
 mod ws;
-pub use http::{HttpDriverConfig, RedirectPolicy, ReqwestHttpDriver};
+pub use http::{
+    HttpDriverConfig, HttpResponseWithHeaders, PendingHttpResponse, RedirectPolicy,
+    ReqwestHttpDriver,
+};
 pub use pool::{HttpClientLease, HttpClientPool, PoolConfig, SharedHttpClientPool};
 pub use proxy::{build_reqwest_proxy, ProxyConfig};
 #[doc(inline)]
@@ -103,9 +106,15 @@ pub enum TransportError {
     /// TCP / TLS 握手超时。
     #[error("connect timeout")]
     ConnectTimeout,
-    /// 读响应 / 帧超时。
+    /// 读响应头、旧 HTTP 接口的响应体或 WebSocket 帧超时。
     #[error("read timeout")]
     ReadTimeout,
+    /// 两阶段 HTTP 接口读取响应体时达到原请求期限。
+    #[error("读取 HTTP 响应体超时")]
+    BodyTimeout,
+    /// 两阶段 HTTP 接口读取响应体失败，例如对端提前关闭连接导致响应体截断。
+    #[error("读取 HTTP 响应体失败：{0}")]
+    BodyRead(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// 连接已关闭；`clean` 表示是否为协议层正常关闭。
     #[error("connection closed ({clean})")]
     ConnectionClosed {
@@ -146,6 +155,20 @@ pub enum TransportError {
 }
 
 impl TransportError {
+    /// 判断是否在建立连接时失败，例如 TCP 连接遭拒或 TLS 握手超时。
+    ///
+    /// 请求发送、读头和读体阶段的超时或 I/O 错误返回 `false`。
+    #[must_use]
+    pub fn is_connect_failure(&self) -> bool {
+        match self {
+            Self::ConnectTimeout => true,
+            Self::Io(source) => source
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_connect),
+            _ => false,
+        }
+    }
+
     /// 判断错误是否为可重试的临时性失败，供上层重试 / 熔断策略决策。
     ///
     /// 分类语义：
@@ -159,6 +182,8 @@ impl TransportError {
         match self {
             Self::ConnectTimeout
             | Self::ReadTimeout
+            | Self::BodyTimeout
+            | Self::BodyRead(_)
             | Self::ConnectionClosed { .. }
             | Self::RateLimited { .. }
             | Self::PoolExhausted { .. }
@@ -201,8 +226,8 @@ impl fmt::Debug for HttpRequest {
 
 /// Transport-neutral HTTP response.
 ///
-/// 当前只保留 status/body，不保留 response headers（SSOT §4.4）。
-/// 默认 [`Debug`] 不打印 body 原文，仅长度。
+/// 当前只保留 status/body（SSOT §4.4）。如需保留原始响应头，见 [`HttpResponseWithHeaders`]。
+/// 默认 [`Debug`] 仅显示响应体长度。
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     /// HTTP 状态码。
@@ -228,7 +253,7 @@ impl fmt::Debug for HttpResponse {
 pub struct HttpDetailedResponse {
     /// HTTP 状态码。
     pub status: u16,
-    /// 响应头（保留名称与值；非 UTF-8 值会被跳过）。
+    /// 响应头（保留名称和可表示为文本的原始值）。
     pub headers: Vec<(String, String)>,
     /// 响应体。
     pub body: Bytes,
@@ -284,6 +309,7 @@ pub trait HttpDriver: Send + Sync {
     /// - 其他状态码 → [`Ok`]`(`[`HttpDetailedResponse`]`)`，附带响应头
     ///
     /// 默认实现回退到 [`Self::execute`]，保证既有自定义 `HttpDriver` 100% 源码兼容。
+    /// 如需读取 429 响应头，请使用 [`ReqwestHttpDriver::execute_detailed_with_limit`]。
     async fn execute_detailed(
         &self,
         request: HttpRequest,

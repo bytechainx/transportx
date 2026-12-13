@@ -20,7 +20,8 @@ src/
 ├── lib.rs         # 传输边界、默认上限、内存 Mock 与公开导出
 ├── http.rs        # reqwest 驱动配置、执行与错误映射
 ├── http/
-│   └── client.rs  # 将驱动配置应用到 reqwest 客户端
+│   ├── client.rs  # 将驱动配置应用到 reqwest 客户端
+│   └── response.rs # 保留原始响应头并按需读取有界响应体
 ├── pool.rs        # 有界客户端池与 RAII 借用
 ├── proxy.rs       # 代理配置与 reqwest 代理构造
 ├── redaction.rs   # HTTP DTO 和代理的 Debug 脱敏

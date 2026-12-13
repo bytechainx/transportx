@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `ReqwestHttpDriver::send_head` 交付响应头，调用方可在原请求期限内决定是否读取有界响应体。
+- `PendingHttpResponse` 和 `HttpResponseWithHeaders` 保留首个同名响应头的原始字节。
+- `TransportError::is_connect_failure()` 识别建立连接阶段的失败。两阶段响应单独报告读体超时和读体失败。
+
+### 修复
+
+- 构造出站请求时将所有 `Authorization` 头值标记为敏感。
+
 ### 破坏性变更
 
 - MSRV 由 `1.77` 上调至 `1.88`：依赖链中的 `icu_provider 2.3.1`（经 `idna_adapter`）

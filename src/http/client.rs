@@ -1,12 +1,12 @@
 //! 将 HTTP 驱动配置应用到 reqwest 客户端。
 // [INPUT]: 依赖 HTTP 驱动配置、TLS 模式、代理构造函数与构建错误映射。
 // [OUTPUT]: 提供默认 HTTP 驱动的完整构造入口。
-// [POS]: 在 HTTP 驱动内部构造客户端并设置请求和响应体上限。
+// [POS]: 构造 HTTP 客户端并从文件或内存加入可信 CA。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::time::Duration;
 
-use reqwest::Client;
+use reqwest::{Certificate, Client, ClientBuilder};
 
 use super::{map_client_build_error, HttpDriverConfig, RedirectPolicy, ReqwestHttpDriver};
 use crate::{build_reqwest_proxy, ProxyConfig, TlsConfig, TlsMode, TransportError};
@@ -62,21 +62,10 @@ impl ReqwestHttpDriver {
                             format!("read custom CA {}: {e}", path.display()),
                         )))
                     })?;
-                    // 当前 reqwest TLS 后端的 from_pem 对多数非法输入返回 Ok，
-                    // 真正的编码错误往往在 Client::build。先做 PEM 头校验以便可测失败路径。
-                    let pem_text = std::str::from_utf8(&pem).map_err(|_| {
-                        TransportError::ProtocolViolation("invalid CA pem: not utf-8".into())
-                    })?;
-                    if !pem_text.contains("-----BEGIN CERTIFICATE-----") {
-                        return Err(TransportError::ProtocolViolation(
-                            "invalid CA pem: missing BEGIN CERTIFICATE".into(),
-                        ));
-                    }
-                    // from_pem 在现后端通常延迟到 build 才报告编码错误；若后端在此
-                    // 提前拒绝，也必须返回结构化错误，不能在库代码中 panic。
-                    let cert =
-                        reqwest::Certificate::from_pem(&pem).map_err(map_client_build_error)?;
-                    builder = builder.add_root_certificate(cert);
+                    builder = add_pem_roots(builder, &pem)?;
+                }
+                TlsMode::CustomCaPem(pem) => {
+                    builder = add_pem_roots(builder, &pem)?;
                 }
                 TlsMode::InsecureDevOnly => {
                     builder = builder.danger_accept_invalid_certs(true);
@@ -101,4 +90,19 @@ impl ReqwestHttpDriver {
             max_request_body_bytes: config.max_request_body_bytes,
         })
     }
+}
+
+fn add_pem_roots(mut builder: ClientBuilder, pem: &[u8]) -> Result<ClientBuilder, TransportError> {
+    std::str::from_utf8(pem)
+        .map_err(|_| TransportError::ProtocolViolation("invalid CA pem: not utf-8".into()))?;
+    let certificates = Certificate::from_pem_bundle(pem).map_err(map_client_build_error)?;
+    if certificates.is_empty() {
+        return Err(TransportError::ProtocolViolation(
+            "invalid CA pem: no certificates".into(),
+        ));
+    }
+    for certificate in certificates {
+        builder = builder.add_root_certificate(certificate);
+    }
+    Ok(builder)
 }

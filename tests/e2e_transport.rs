@@ -1,10 +1,14 @@
 //! E2E（transportx）：端到端执行**全部**公开接口，不依赖任何外部真服务。
+// [INPUT]: 依赖 transportx 公开 API、内存替身和本地回环服务端。
+// [OUTPUT]: 提供公开 API 的 E2E 清单和执行记录。
+// [POS]: 核对公开 API 在传输边界上的可达性与行为。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 //!
 //! 本仓是「驱动无关的传输边界」：对外行为落在**边界契约**上，而不是某个具体厂商端点。
 //! 因此 E2E 的端到端落点是：用 crate 自带的 `MockHttpTransport` 走完整
 //! `HttpDriver::execute` 往返；用测试内实现走完整 `WsConnector::connect` →
-//! `send_frame` → `next_frame` → `close` 帧级生命周期；真实驱动（reqwest /
-//! tungstenite）只做**离线构造**，不发起连接。
+//! `send_frame` → `next_frame` → `close` 帧级生命周期。
+//! 默认驱动覆盖离线构造，reqwest 另以本地回环验证 429、两阶段读体与错误分类。
 //!
 //! 对齐对象是 `cargo +nightly public-api --simplified` 导出的完整公开面：
 //! `fn` / `type` / `field` / `const` / `variant` 五类逐条登记在 [`E2E_MANIFEST`]，
@@ -33,16 +37,19 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 #[cfg(feature = "ws")]
 use transportx::TungsteniteWsConnector;
 use transportx::{
     build_reqwest_proxy, is_sensitive_header_name, parse_retry_after_at, HttpClientLease,
     HttpClientPool, HttpDetailedResponse, HttpDriver, HttpDriverConfig, HttpRequest, HttpResponse,
-    MockHttpTransport, PoolConfig, ProxyConfig, RedirectPolicy, ReqwestHttpDriver,
-    SharedHttpClientPool, TlsConfig, TlsMode, TransportError, WsConnection, WsConnector,
-    DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_REQUEST_BODY_BYTES, DEFAULT_MAX_RESPONSE_BODY_BYTES,
-    DEFAULT_MAX_WS_FRAME_BYTES, DEFAULT_REQUEST_TIMEOUT, DEFAULT_WS_CONNECT_TIMEOUT,
+    HttpResponseWithHeaders, MockHttpTransport, PendingHttpResponse, PoolConfig, ProxyConfig,
+    RedirectPolicy, ReqwestHttpDriver, SharedHttpClientPool, TlsConfig, TlsMode, TransportError,
+    WsConnection, WsConnector, DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_REQUEST_BODY_BYTES,
+    DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_MAX_WS_FRAME_BYTES, DEFAULT_REQUEST_TIMEOUT,
+    DEFAULT_WS_CONNECT_TIMEOUT,
 };
 
 /// 公开面清单：`(条目类别, 入口 id)`，由 `cargo +nightly public-api --simplified` 派生并冻结。
@@ -53,9 +60,12 @@ use transportx::{
 const E2E_MANIFEST: &[(&str, &str)] = &[
     ("type", "TlsMode"),
     ("variant", "TlsMode::CustomCa"),
+    ("variant", "TlsMode::CustomCaPem"),
     ("variant", "TlsMode::InsecureDevOnly"),
     ("variant", "TlsMode::SystemRoots"),
     ("type", "TransportError"),
+    ("variant", "TransportError::BodyRead"),
+    ("variant", "TransportError::BodyTimeout"),
     ("variant", "TransportError::ConnectTimeout"),
     ("variant", "TransportError::ConnectionClosed"),
     ("variant", "TransportError::Io"),
@@ -64,6 +74,7 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("variant", "TransportError::ProtocolViolation"),
     ("variant", "TransportError::RateLimited"),
     ("variant", "TransportError::ReadTimeout"),
+    ("fn", "TransportError::is_connect_failure"),
     ("fn", "TransportError::is_retryable"),
     ("type", "HttpClientLease"),
     ("type", "HttpClientPool"),
@@ -82,6 +93,19 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("field", "HttpDetailedResponse::status"),
     ("fn", "HttpDetailedResponse::header"),
     ("fn", "HttpDetailedResponse::into_response"),
+    ("type", "HttpResponseWithHeaders"),
+    ("fn", "HttpResponseWithHeaders::body"),
+    ("fn", "HttpResponseWithHeaders::header_bytes"),
+    ("fn", "HttpResponseWithHeaders::into_response"),
+    ("fn", "HttpResponseWithHeaders::status"),
+    ("type", "PendingHttpResponse"),
+    ("fn", "PendingHttpResponse::header_bytes"),
+    ("fn", "PendingHttpResponse::headers"),
+    ("fn", "PendingHttpResponse::read_body"),
+    ("fn", "PendingHttpResponse::read_body_with_limit"),
+    ("fn", "PendingHttpResponse::read_response"),
+    ("fn", "PendingHttpResponse::retry_after_raw"),
+    ("fn", "PendingHttpResponse::status"),
     ("type", "RedirectPolicy"),
     ("variant", "RedirectPolicy::Limited"),
     ("variant", "RedirectPolicy::None"),
@@ -120,8 +144,11 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "ProxyConfig::with_auth"),
     ("type", "ReqwestHttpDriver"),
     ("fn", "ReqwestHttpDriver::builder"),
+    ("fn", "ReqwestHttpDriver::execute_detailed_with_limit"),
+    ("fn", "ReqwestHttpDriver::execute_with_raw_retry_after"),
     ("fn", "ReqwestHttpDriver::from_config"),
     ("fn", "ReqwestHttpDriver::new"),
+    ("fn", "ReqwestHttpDriver::send_head"),
     ("fn", "ReqwestHttpDriver::with_limits"),
     ("fn", "ReqwestHttpDriver::with_proxy"),
     ("fn", "ReqwestHttpDriver::with_timeout"),
@@ -130,6 +157,7 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("field", "TlsConfig::mode"),
     ("field", "TlsConfig::sni"),
     ("fn", "TlsConfig::custom_ca"),
+    ("fn", "TlsConfig::custom_ca_pem"),
     ("fn", "TlsConfig::insecure_dev_only"),
     ("fn", "TlsConfig::is_insecure"),
     ("fn", "TlsConfig::system_roots"),
@@ -320,15 +348,17 @@ fn phase_error_variants() {
     }
 }
 
-/// TLS 模式与配置：三个变体都要真实构造到。
+/// TLS 模式与配置：覆盖四种校验模式。
 fn phase_tls() {
     hit("type", "TlsMode");
     hit("variant", "TlsMode::SystemRoots");
     hit("variant", "TlsMode::CustomCa");
+    hit("variant", "TlsMode::CustomCaPem");
     hit("variant", "TlsMode::InsecureDevOnly");
     hit("type", "TlsConfig");
     hit("fn", "TlsConfig::system_roots");
     hit("fn", "TlsConfig::custom_ca");
+    hit("fn", "TlsConfig::custom_ca_pem");
     hit("fn", "TlsConfig::insecure_dev_only");
     hit("fn", "TlsConfig::is_insecure");
     hit("field", "TlsConfig::mode");
@@ -347,6 +377,14 @@ fn phase_tls() {
         matches!(custom.mode, TlsMode::CustomCa { .. }),
         "自定义 CA 模式应记录证书来源"
     );
+
+    let pem = include_bytes!("fixtures/test-ca.pem.fixture");
+    let custom_pem = TlsConfig::custom_ca_pem(pem.as_slice());
+    assert!(
+        matches!(&custom_pem.mode, TlsMode::CustomCaPem(bytes) if bytes == pem),
+        "内存 CA 模式应保留传入的 PEM 字节"
+    );
+    ReqwestHttpDriver::with_tls(custom_pem).expect("内存 PEM 配置应可构造驱动");
 
     let insecure = TlsConfig::insecure_dev_only();
     assert!(
@@ -635,6 +673,185 @@ fn verify_driver_constructors() {
     }
 }
 
+async fn serve_response(listener: &TcpListener, response: &[u8]) -> TcpStream {
+    let (mut stream, _) = listener.accept().await.expect("应接受回环连接");
+    let mut request = [0; 4096];
+    assert!(
+        stream.read(&mut request).await.expect("应收到请求") > 0,
+        "服务端收到请求后才能发送响应"
+    );
+    stream.write_all(response).await.expect("应能发送回环响应");
+    stream
+}
+
+async fn phase_reqwest_responses() {
+    const RATE_LIMITED: &[u8] = b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 007\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy";
+    const TRUNCATED: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nx";
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("应能绑定回环端口");
+    let addr = listener.local_addr().expect("应取得回环地址");
+    let server = tokio::spawn(async move {
+        for _ in 0..5 {
+            drop(serve_response(&listener, RATE_LIMITED).await);
+        }
+        drop(serve_response(&listener, TRUNCATED).await);
+        // 测试持有最后一个连接，直到读体用尽请求期限。
+        serve_response(&listener, TRUNCATED).await
+    });
+    let driver =
+        ReqwestHttpDriver::from_config(HttpDriverConfig::new().with_ignore_env_proxy(true))
+            .expect("驱动可构造");
+    let request = HttpRequest {
+        method: "GET".into(),
+        url: format!("http://{addr}/"),
+        headers: vec![],
+        body: None,
+    };
+    verify_legacy_rate_limit(&driver, &request).await;
+    verify_two_phase_response(&driver, &request).await;
+    verify_body_errors(&driver, request, server).await;
+}
+
+async fn verify_legacy_rate_limit(driver: &ReqwestHttpDriver, request: &HttpRequest) {
+    let response = driver
+        .execute_detailed_with_limit(request.clone(), None)
+        .await
+        .expect("应返回 429 详细响应");
+    assert_eq!(response.status, 429, "详细响应应保留服务端状态码");
+    assert_eq!(
+        response.header("Retry-After"),
+        Some("007"),
+        "详细响应中的 Retry-After 文本应保留前导零"
+    );
+    hit("fn", "ReqwestHttpDriver::execute_detailed_with_limit");
+
+    let (detailed, raw_retry_after) = driver
+        .execute_with_raw_retry_after(request.clone(), None)
+        .await
+        .expect("应返回 429 详细响应和原始头值");
+    assert_eq!(detailed, response, "两个入口应返回相同的详细响应");
+    assert_eq!(
+        raw_retry_after,
+        Some(Bytes::from_static(b"007")),
+        "原始 Retry-After 应保留服务端发送的每个字节"
+    );
+    hit("fn", "ReqwestHttpDriver::execute_with_raw_retry_after");
+}
+
+async fn verify_two_phase_response(driver: &ReqwestHttpDriver, request: &HttpRequest) {
+    let pending: PendingHttpResponse = driver
+        .send_head(request.clone())
+        .await
+        .expect("应交付 429 头");
+    hit("fn", "ReqwestHttpDriver::send_head");
+    hit("type", "PendingHttpResponse");
+    assert_eq!(pending.status(), 429, "应保留服务端状态码");
+    hit("fn", "PendingHttpResponse::status");
+    assert_eq!(
+        pending.header_bytes("Retry-After"),
+        Some(b"007".as_slice()),
+        "应保留原始头字节"
+    );
+    hit("fn", "PendingHttpResponse::header_bytes");
+    assert!(
+        pending
+            .headers()
+            .any(|(name, value)| name == "retry-after" && value == b"007"),
+        "应能遍历原始头"
+    );
+    hit("fn", "PendingHttpResponse::headers");
+    assert_eq!(
+        pending.retry_after_raw(),
+        Some(b"007".as_slice()),
+        "应保留 Retry-After 的前导零"
+    );
+    hit("fn", "PendingHttpResponse::retry_after_raw");
+    let body = pending.read_body().await.expect("应能读取 429 响应体");
+    assert_eq!(body.as_ref(), b"busy", "应交付完整响应体");
+    hit("fn", "PendingHttpResponse::read_body");
+
+    let limited_body = driver
+        .send_head(request.clone())
+        .await
+        .expect("应交付 429 头")
+        .read_body_with_limit(body.len())
+        .await
+        .expect("等于上限的响应体应可读取");
+    assert_eq!(limited_body, body, "逐请求体限应保留全部响应字节");
+    hit("fn", "PendingHttpResponse::read_body_with_limit");
+
+    let response: HttpResponseWithHeaders = driver
+        .send_head(request.clone())
+        .await
+        .expect("应交付 429 头")
+        .read_response()
+        .await
+        .expect("应能读取带原始头的完整响应");
+    hit("fn", "PendingHttpResponse::read_response");
+    hit("type", "HttpResponseWithHeaders");
+    assert_eq!(response.status(), 429, "完整响应应保留状态码");
+    hit("fn", "HttpResponseWithHeaders::status");
+    assert_eq!(
+        response.header_bytes("Retry-After"),
+        Some(b"007".as_slice()),
+        "完整响应应保留原始头"
+    );
+    hit("fn", "HttpResponseWithHeaders::header_bytes");
+    assert_eq!(response.body(), &body, "应能借用完整响应体");
+    hit("fn", "HttpResponseWithHeaders::body");
+    assert_eq!(
+        response.into_response(),
+        HttpResponse { status: 429, body },
+        "转换后应保留状态码和响应体"
+    );
+    hit("fn", "HttpResponseWithHeaders::into_response");
+}
+
+async fn verify_body_errors(
+    driver: &ReqwestHttpDriver,
+    request: HttpRequest,
+    server: tokio::task::JoinHandle<TcpStream>,
+) {
+    let error = driver
+        .send_head(request.clone())
+        .await
+        .expect("应交付截断体前的响应头")
+        .read_body()
+        .await
+        .expect_err("截断体应触发读体错误");
+    assert!(
+        matches!(error, TransportError::BodyRead(_)),
+        "截断体应产生 BodyRead，实际为 {error:?}"
+    );
+    hit("variant", "TransportError::BodyRead");
+    assert!(!error.is_connect_failure(), "截断响应体属于读体阶段");
+    hit("fn", "TransportError::is_connect_failure");
+
+    let timed_driver = ReqwestHttpDriver::from_config(
+        HttpDriverConfig::new()
+            .with_ignore_env_proxy(true)
+            .with_timeout(Some(Duration::from_secs(1))),
+    )
+    .expect("应能构造带期限的驱动");
+    let pending = timed_driver
+        .send_head(request)
+        .await
+        .expect("应在请求期限内交付响应头");
+    let stream = server.await.expect("服务端应保留未完成的响应连接");
+    let error = pending
+        .read_body()
+        .await
+        .expect_err("未发送完整响应体应触发超时");
+    assert!(
+        matches!(error, TransportError::BodyTimeout),
+        "等待响应体应产生 BodyTimeout，实际为 {error:?}"
+    );
+    hit("variant", "TransportError::BodyTimeout");
+    drop(stream);
+}
+
 /// 常量与自由函数：默认值必须存在且可达。
 fn phase_constants_and_free_fns() {
     hit("const", "DEFAULT_REQUEST_TIMEOUT");
@@ -735,6 +952,7 @@ async fn e2e_transport_all_public_api() {
     phase_pool();
     phase_error_variants();
     phase_real_drivers();
+    phase_reqwest_responses().await;
     phase_http().await;
     phase_ws().await;
     assert_coverage_complete();
