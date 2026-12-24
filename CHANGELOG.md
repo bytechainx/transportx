@@ -8,7 +8,11 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
 ### 新增
+
+- 支持 SOCKS 代理、代理绕过、连接超时与重定向配置，完善 `Retry-After` 处理，并将 WebSocket 能力置于默认启用的 `ws` feature 下。
 
 - `ReqwestHttpDriver::send_head` 交付响应头，调用方可在原请求期限内决定是否读取有界响应体。
 - `PendingHttpResponse` 和 `HttpResponseWithHeaders` 保留首个同名响应头的原始字节。
