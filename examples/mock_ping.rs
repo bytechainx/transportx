@@ -15,10 +15,7 @@ use transportx::{HttpDriver, HttpRequest, MockHttpTransport};
 #[tokio::main]
 async fn main() {
     let mock = MockHttpTransport::new();
-    mock.set_get(
-        "https://api.example/ping",
-        Bytes::from_static(b"{\"ok\":true}"),
-    );
+    mock.set_get("https://api.example/ping", Bytes::from_static(b"{\"ok\":true}"));
 
     let response = mock
         .execute(HttpRequest {
@@ -31,11 +28,7 @@ async fn main() {
         .expect("mock execute");
 
     assert_eq!(response.status, 200, "Mock GET 应返回 200");
-    assert_eq!(
-        response.body.as_ref(),
-        b"{\"ok\":true}",
-        "响应体应与预置 JSON 一致"
-    );
+    assert_eq!(response.body.as_ref(), b"{\"ok\":true}", "响应体应与预置 JSON 一致");
     println!(
         "consumer_ok status={} body={}",
         response.status,

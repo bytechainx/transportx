@@ -20,9 +20,7 @@ use transportx::{HttpDriver, HttpRequest, ReqwestHttpDriver};
 
 #[tokio::main]
 async fn main() {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind loopback");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
     let addr = listener.local_addr().expect("local addr");
 
     let server = tokio::spawn(async move {
@@ -36,9 +34,7 @@ async fn main() {
             body.len(),
             String::from_utf8_lossy(&body),
         );
-        sock.write_all(response.as_bytes())
-            .await
-            .expect("write response");
+        sock.write_all(response.as_bytes()).await.expect("write response");
         head
     });
 
@@ -55,15 +51,8 @@ async fn main() {
 
     let request_head = server.await.expect("server task");
     assert_eq!(response.status, 200, "loopback GET 应返回 200");
-    assert_eq!(
-        response.body.as_ref(),
-        b"{\"ok\":true}",
-        "响应体应与服务端返回一致"
-    );
-    assert!(
-        request_head.starts_with("GET /ping"),
-        "服务端应收到 GET /ping 请求行"
-    );
+    assert_eq!(response.body.as_ref(), b"{\"ok\":true}", "响应体应与服务端返回一致");
+    assert!(request_head.starts_with("GET /ping"), "服务端应收到 GET /ping 请求行");
     let profile = std::env::var("TRANSPORTX_LIVE_PROFILE").unwrap_or_else(|_| "development".into());
     println!(
         "transportx-consumer: ok profile={profile} status={} body={} driver=reqwest loopback={addr}",

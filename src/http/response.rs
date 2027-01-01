@@ -26,10 +26,7 @@ pub struct PendingHttpResponse {
 
 impl PendingHttpResponse {
     pub(super) fn new(response: Response, max_response_body_bytes: usize) -> Self {
-        Self {
-            response,
-            max_response_body_bytes,
-        }
+        Self { response, max_response_body_bytes }
     }
 
     /// 返回 HTTP 状态码。
@@ -39,10 +36,7 @@ impl PendingHttpResponse {
 
     /// 遍历响应头的名称与原始值。同名头按收到的顺序迭代。
     pub fn headers(&self) -> impl Iterator<Item = (&str, &[u8])> {
-        self.response
-            .headers()
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        self.response.headers().iter().map(|(name, value)| (name.as_str(), value.as_bytes()))
     }
 
     /// 按大小写无关的头名匹配，返回首个值的原始字节。
@@ -106,11 +100,7 @@ impl PendingHttpResponse {
         while let Some(chunk) = self.response.chunk().await.map_err(map_body_error)? {
             let got = body.len().saturating_add(chunk.len());
             if let Some(limit) = limit.filter(|limit| got > *limit) {
-                return Err(TransportError::PayloadTooLarge {
-                    kind: "response_body",
-                    limit,
-                    got,
-                });
+                return Err(TransportError::PayloadTooLarge { kind: "response_body", limit, got });
             }
             body.extend_from_slice(&chunk);
         }
@@ -142,30 +132,22 @@ impl PendingHttpResponse {
                 .headers()
                 .iter()
                 .filter_map(|(name, value)| {
-                    value
-                        .to_str()
-                        .ok()
-                        .map(|value| (name.as_str().to_owned(), value.to_owned()))
+                    value.to_str().ok().map(|value| (name.as_str().to_owned(), value.to_owned()))
                 })
                 .collect(),
         };
         let body = if status == 429 {
             Bytes::new()
         } else {
-            self.read_bounded_body(limit.map(NonZeroUsize::get))
-                .await
-                .map_err(|error| match error {
+            self.read_bounded_body(limit.map(NonZeroUsize::get)).await.map_err(
+                |error| match error {
                     TransportError::BodyTimeout => TransportError::ReadTimeout,
                     TransportError::BodyRead(source) => TransportError::Io(source),
                     other => other,
-                })?
+                },
+            )?
         };
-        Ok(HttpDetailedResponse {
-            status,
-            headers,
-            body,
-            retry_after,
-        })
+        Ok(HttpDetailedResponse { status, headers, body, retry_after })
     }
 }
 
@@ -210,10 +192,7 @@ impl HttpResponseWithHeaders {
     /// 消费完整响应，移交状态码和响应体。
     #[must_use]
     pub fn into_response(self) -> HttpResponse {
-        HttpResponse {
-            status: self.status,
-            body: self.body,
-        }
+        HttpResponse { status: self.status, body: self.body }
     }
 }
 

@@ -54,25 +54,11 @@ async fn mock_http_get_post_and_miss() {
 
     assert_ne!(TransportError::ConnectTimeout.to_string(), "");
     assert_ne!(TransportError::ReadTimeout.to_string(), "");
+    assert_ne!(TransportError::ConnectionClosed { clean: true }.to_string(), "");
+    assert_ne!(TransportError::RateLimited { retry_after: None }.to_string(), "");
+    assert_ne!(TransportError::ProtocolViolation("x".into()).to_string(), "");
     assert_ne!(
-        TransportError::ConnectionClosed { clean: true }.to_string(),
-        ""
-    );
-    assert_ne!(
-        TransportError::RateLimited { retry_after: None }.to_string(),
-        ""
-    );
-    assert_ne!(
-        TransportError::ProtocolViolation("x".into()).to_string(),
-        ""
-    );
-    assert_ne!(
-        TransportError::PayloadTooLarge {
-            kind: "response_body",
-            limit: 1,
-            got: 2
-        }
-        .to_string(),
+        TransportError::PayloadTooLarge { kind: "response_body", limit: 1, got: 2 }.to_string(),
         ""
     );
 }
@@ -109,11 +95,8 @@ fn pool_exhausted_display_and_retryable_classification() {
     assert!(TransportError::Io(Box::new(std::io::Error::other("io"))).is_retryable());
 
     // 永久错误类（fail-closed）：不可重试。
-    assert!(!TransportError::PayloadTooLarge {
-        kind: "response_body",
-        limit: 1,
-        got: 2
-    }
-    .is_retryable());
+    assert!(
+        !TransportError::PayloadTooLarge { kind: "response_body", limit: 1, got: 2 }.is_retryable()
+    );
     assert!(!TransportError::ProtocolViolation("x".into()).is_retryable());
 }
