@@ -21,11 +21,7 @@ impl ProxyConfig {
     /// 仅 URL。
     #[must_use]
     pub fn new(url: impl Into<String>) -> Self {
-        Self {
-            url: url.into(),
-            username: None,
-            password: None,
-        }
+        Self { url: url.into(), username: None, password: None }
     }
 
     /// 带基本认证。
@@ -35,11 +31,7 @@ impl ProxyConfig {
         username: impl Into<String>,
         password: impl Into<String>,
     ) -> Self {
-        Self {
-            url: url.into(),
-            username: Some(username.into()),
-            password: Some(password.into()),
-        }
+        Self { url: url.into(), username: Some(username.into()), password: Some(password.into()) }
     }
 
     /// 是否配置了认证。

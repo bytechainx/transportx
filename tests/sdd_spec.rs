@@ -44,14 +44,8 @@ fn assert_requirements_standard() {
         TransportError::ConnectTimeout,
         TransportError::ReadTimeout,
         TransportError::ConnectionClosed { clean: false },
-        TransportError::RateLimited {
-            retry_after: Some(Duration::from_secs(1)),
-        },
-        TransportError::PayloadTooLarge {
-            kind: "response_body",
-            limit: 1,
-            got: 2,
-        },
+        TransportError::RateLimited { retry_after: Some(Duration::from_secs(1)) },
+        TransportError::PayloadTooLarge { kind: "response_body", limit: 1, got: 2 },
         TransportError::ProtocolViolation("x".into()),
         TransportError::Io(Box::new(std::io::Error::other("e"))),
     ];
@@ -84,10 +78,7 @@ fn assert_design_standard() {
     assert!(!debug.contains("abc"), "URL 的 query 不得进 Debug");
 
     // tls 面：TlsMode 三态齐备。
-    let _ = TlsConfig {
-        mode: TlsMode::SystemRoots,
-        sni: true,
-    };
+    let _ = TlsConfig { mode: TlsMode::SystemRoots, sni: true };
     let _ = TlsConfig::custom_ca("/tmp/ca.pem");
     let _ = TlsConfig::insecure_dev_only();
 
@@ -130,10 +121,7 @@ fn assert_condensed_sections() {
         Some(Duration::from_secs(1)),
         1024,
         1024,
-        Some(TlsConfig {
-            mode: TlsMode::SystemRoots,
-            sni: false,
-        }),
+        Some(TlsConfig { mode: TlsMode::SystemRoots, sni: false }),
         None,
     )
     .expect_err("sni=false 未接线必须拒绝");

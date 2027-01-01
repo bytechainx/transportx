@@ -30,10 +30,9 @@ impl fmt::Debug for TlsMode {
         match self {
             Self::SystemRoots => f.write_str("SystemRoots"),
             Self::CustomCa { path } => f.debug_struct("CustomCa").field("path", path).finish(),
-            Self::CustomCaPem(pem) => f
-                .debug_struct("CustomCaPem")
-                .field("bytes", &pem.len())
-                .finish(),
+            Self::CustomCaPem(pem) => {
+                f.debug_struct("CustomCaPem").field("bytes", &pem.len()).finish()
+            }
             Self::InsecureDevOnly => f.write_str("InsecureDevOnly"),
         }
     }
@@ -58,37 +57,25 @@ impl TlsConfig {
     /// 系统根证书默认。
     #[must_use]
     pub fn system_roots() -> Self {
-        Self {
-            mode: TlsMode::SystemRoots,
-            sni: true,
-        }
+        Self { mode: TlsMode::SystemRoots, sni: true }
     }
 
     /// 自定义 CA。
     #[must_use]
     pub fn custom_ca(path: impl Into<PathBuf>) -> Self {
-        Self {
-            mode: TlsMode::CustomCa { path: path.into() },
-            sni: true,
-        }
+        Self { mode: TlsMode::CustomCa { path: path.into() }, sni: true }
     }
 
     /// 从内存提供 PEM CA 证书，可以包含多张证书。构建驱动时解析证书。
     #[must_use]
     pub fn custom_ca_pem(pem: impl Into<Vec<u8>>) -> Self {
-        Self {
-            mode: TlsMode::CustomCaPem(pem.into()),
-            sni: true,
-        }
+        Self { mode: TlsMode::CustomCaPem(pem.into()), sni: true }
     }
 
     /// 开发用 insecure。
     #[must_use]
     pub fn insecure_dev_only() -> Self {
-        Self {
-            mode: TlsMode::InsecureDevOnly,
-            sni: true,
-        }
+        Self { mode: TlsMode::InsecureDevOnly, sni: true }
     }
 
     /// 是否为危险 insecure 模式。

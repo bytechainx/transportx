@@ -7,10 +7,7 @@
     clippy::unreachable,
     reason = "基准测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-#![expect(
-    clippy::print_stdout,
-    reason = "基准测试需向标准输出打印耗时与吞吐结果"
-)]
+#![expect(clippy::print_stdout, reason = "基准测试需向标准输出打印耗时与吞吐结果")]
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -27,10 +24,7 @@ fn iters() -> u32 {
 }
 
 fn main() {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("rt");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
     let n = iters();
     let mock = MockHttpTransport::new();
     mock.set_get("https://bench.local/p", Bytes::from_static(b"ok"));

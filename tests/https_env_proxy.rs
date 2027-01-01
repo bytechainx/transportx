@@ -4,11 +4,7 @@
 // [POS]: 补齐 HTTP 环境代理测试的 HTTPS 场景。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "集成测试夹具允许直接解包"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "集成测试夹具允许直接解包")]
 
 use std::process::Command;
 use std::time::Duration;
@@ -69,11 +65,7 @@ async fn ignore_env_proxy_bypasses_https_proxy() {
     });
 
     timeout(Duration::from_secs(12), async {
-        assert_wire_prefix(
-            &proxy,
-            format!("CONNECT {origin_addr} HTTP/1.1\r\n").as_bytes(),
-        )
-        .await;
+        assert_wire_prefix(&proxy, format!("CONNECT {origin_addr} HTTP/1.1\r\n").as_bytes()).await;
         assert_wire_prefix(&origin, &[0x16, 0x03]).await;
     })
     .await

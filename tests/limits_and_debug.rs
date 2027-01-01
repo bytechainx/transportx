@@ -47,22 +47,13 @@ async fn spawn_chunked_server(
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = [0_u8; 4096];
-        assert!(
-            stream.read(&mut request).await.unwrap() > 0,
-            "服务端收到请求后才能发送分块响应"
-        );
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
-            .await
-            .unwrap();
+        assert!(stream.read(&mut request).await.unwrap() > 0, "服务端收到请求后才能发送分块响应");
+        stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
         let payload = vec![b'x'; chunk_bytes];
         let mut remaining = payload_bytes;
         while remaining > 0 {
             let len = remaining.min(chunk_bytes);
-            stream
-                .write_all(format!("{len:X}\r\n").as_bytes())
-                .await
-                .unwrap();
+            stream.write_all(format!("{len:X}\r\n").as_bytes()).await.unwrap();
             stream.write_all(&payload[..len]).await.unwrap();
             stream.write_all(b"\r\n").await.unwrap();
             remaining -= len;
@@ -134,22 +125,15 @@ fn http_request_debug_redacts_secrets_and_body() {
     assert!(dbg.contains("***"), "auth must be redacted: {dbg}");
     assert!(!dbg.contains("super-secret-token"), "token leaked: {dbg}");
     assert!(!dbg.contains("hunter2"), "body leaked: {dbg}");
-    assert!(
-        dbg.contains("<32 bytes>") || dbg.contains("bytes"),
-        "body len: {dbg}"
-    );
+    assert!(dbg.contains("<32 bytes>") || dbg.contains("bytes"), "body len: {dbg}");
     assert!(dbg.contains("application/json"));
 }
 
 #[test]
 fn request_and_proxy_debug_only_expose_safe_url_origin() {
     let secret_url = "https://alice:login-secret@api.example:8443/path-credential/query-secret?no-value-query-key&token=query-secret#fragment-secret";
-    let request = HttpRequest {
-        method: "GET".into(),
-        url: secret_url.into(),
-        headers: vec![],
-        body: None,
-    };
+    let request =
+        HttpRequest { method: "GET".into(), url: secret_url.into(), headers: vec![], body: None };
     let request_debug = format!("{request:?}");
     assert!(request_debug.contains("https://api.example:8443"));
     for leaked in [
@@ -160,10 +144,7 @@ fn request_and_proxy_debug_only_expose_safe_url_origin() {
         "query-secret",
         "fragment-secret",
     ] {
-        assert!(
-            !request_debug.contains(leaked),
-            "请求 URL 泄漏敏感值：{request_debug}"
-        );
+        assert!(!request_debug.contains(leaked), "请求 URL 泄漏敏感值：{request_debug}");
     }
 
     let proxy = ProxyConfig::new(secret_url);
@@ -177,27 +158,17 @@ fn request_and_proxy_debug_only_expose_safe_url_origin() {
         "query-secret",
         "fragment-secret",
     ] {
-        assert!(
-            !proxy_debug.contains(leaked),
-            "代理 URL 泄漏敏感值：{proxy_debug}"
-        );
+        assert!(!proxy_debug.contains(leaked), "代理 URL 泄漏敏感值：{proxy_debug}");
     }
 }
 
 #[test]
 fn invalid_url_debug_is_fail_closed() {
     let raw = "not a url?token=must-not-leak";
-    let request = HttpRequest {
-        method: "GET".into(),
-        url: raw.into(),
-        headers: vec![],
-        body: None,
-    };
+    let request =
+        HttpRequest { method: "GET".into(), url: raw.into(), headers: vec![], body: None };
     let debug = format!("{request:?}");
-    assert!(
-        !debug.contains("must-not-leak"),
-        "无效 URL 泄漏敏感值：{debug}"
-    );
+    assert!(!debug.contains("must-not-leak"), "无效 URL 泄漏敏感值：{debug}");
     assert!(debug.contains("<invalid-url-redacted>"));
 
     let opaque = HttpRequest {
@@ -207,39 +178,24 @@ fn invalid_url_debug_is_fail_closed() {
         body: None,
     };
     let debug = format!("{opaque:?}");
-    assert!(
-        !debug.contains("opaque-secret"),
-        "不透明 URL 泄漏敏感值：{debug}"
-    );
+    assert!(!debug.contains("opaque-secret"), "不透明 URL 泄漏敏感值：{debug}");
     assert!(debug.contains("<invalid-url-redacted>"));
 }
 
 #[test]
 fn disabled_sni_is_rejected_instead_of_silently_ignored() {
-    let tls = TlsConfig {
-        mode: TlsMode::SystemRoots,
-        sni: false,
-    };
+    let tls = TlsConfig { mode: TlsMode::SystemRoots, sni: false };
     let error = ReqwestHttpDriver::with_tls(tls).expect_err("未接线的 SNI=false 必须关闭失败");
-    assert!(
-        matches!(error, TransportError::ProtocolViolation(_)),
-        "实际错误：{error:?}"
-    );
+    assert!(matches!(error, TransportError::ProtocolViolation(_)), "实际错误：{error:?}");
     assert!(error.to_string().contains("SNI"));
 }
 
 #[test]
 fn http_response_debug_hides_body_bytes() {
-    let resp = HttpResponse {
-        status: 200,
-        body: Bytes::from_static(b"secret-payload"),
-    };
+    let resp = HttpResponse { status: 200, body: Bytes::from_static(b"secret-payload") };
     let dbg = format!("{resp:?}");
     assert!(!dbg.contains("secret-payload"), "body leaked: {dbg}");
-    assert!(
-        dbg.contains("14") || dbg.contains("bytes"),
-        "len missing: {dbg}"
-    );
+    assert!(dbg.contains("14") || dbg.contains("bytes"), "len missing: {dbg}");
 }
 
 #[test]
@@ -248,10 +204,7 @@ fn reqwest_new_uses_production_defaults() {
     let dbg = format!("{d:?}");
     assert!(dbg.contains(&DEFAULT_MAX_RESPONSE_BODY_BYTES.to_string()));
     assert!(dbg.contains(&DEFAULT_MAX_REQUEST_BODY_BYTES.to_string()));
-    assert!(
-        !dbg.to_lowercase().contains("client {"),
-        "must not dump client: {dbg}"
-    );
+    assert!(!dbg.to_lowercase().contains("client {"), "must not dump client: {dbg}");
     // 常量文档契约：默认 30s（实现侧 with_timeout(Some(DEFAULT))）
     assert_eq!(DEFAULT_REQUEST_TIMEOUT, Duration::from_secs(30));
 }
@@ -374,10 +327,7 @@ async fn response_limit_override_applies_to_content_length_for_one_request() {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = [0; 4096];
         assert!(stream.read(&mut request).await.unwrap() > 0);
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n")
-            .await
-            .unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n").await.unwrap();
         std::future::pending::<()>().await;
     });
     let mut request = HttpRequest {
@@ -392,16 +342,10 @@ async fn response_limit_override_applies_to_content_length_for_one_request() {
     )
     .await;
     server.abort();
-    let error = result
-        .expect("预检无需读取响应体")
-        .expect_err("声明长度超过逐请求上限");
+    let error = result.expect("预检无需读取响应体").expect_err("声明长度超过逐请求上限");
     assert!(matches!(
         error,
-        TransportError::PayloadTooLarge {
-            kind: "response_body",
-            limit: 8,
-            got: 9
-        }
+        TransportError::PayloadTooLarge { kind: "response_body", limit: 8, got: 9 }
     ));
     let expected = b"123456789";
     let addr = spawn_http_server("HTTP/1.1 200 OK", &[], expected);
@@ -428,14 +372,8 @@ async fn ws_send_frame_over_limit_fail_closed() {
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     let connector = TungsteniteWsConnector::with_limits(Duration::from_secs(2), 8);
-    let mut conn = connector
-        .connect(&format!("ws://{addr}/"))
-        .await
-        .expect("connect");
-    let err = conn
-        .send_frame(Bytes::from(vec![0u8; 32]))
-        .await
-        .expect_err("frame limit");
+    let mut conn = connector.connect(&format!("ws://{addr}/")).await.expect("connect");
+    let err = conn.send_frame(Bytes::from(vec![0u8; 32])).await.expect_err("frame limit");
     match err {
         TransportError::PayloadTooLarge { kind, limit, got } => {
             assert_eq!(kind, "ws_frame");
@@ -467,10 +405,7 @@ async fn ws_connect_timeout_maps_to_connect_timeout() {
     };
     accepted_rx.await.expect("服务端必须已接受本地 TCP 连接");
     server.abort();
-    assert!(
-        matches!(err, TransportError::ConnectTimeout),
-        "实际错误：{err:?}"
-    );
+    assert!(matches!(err, TransportError::ConnectTimeout), "实际错误：{err:?}");
 }
 
 #[test]
@@ -482,10 +417,7 @@ fn http_request_debug_none_body_branch() {
         body: None,
     };
     let dbg = format!("{req:?}");
-    assert!(
-        dbg.contains("body: None"),
-        "expected None body branch: {dbg}"
-    );
+    assert!(dbg.contains("body: None"), "expected None body branch: {dbg}");
 }
 
 #[cfg(feature = "ws")]

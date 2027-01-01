@@ -88,11 +88,8 @@ fn reqwest_driver_rejects_invalid_method_without_network() {
 
 #[tokio::test]
 async fn reqwest_driver_ok_2xx_with_headers_and_body() {
-    let addr = spawn_http_server(
-        "HTTP/1.1 200 OK",
-        &[("Content-Type", "text/plain")],
-        b"hello-body",
-    );
+    let addr =
+        spawn_http_server("HTTP/1.1 200 OK", &[("Content-Type", "text/plain")], b"hello-body");
     let driver = ReqwestHttpDriver::with_timeout(Some(Duration::from_secs(5))).unwrap();
     let response = driver
         .execute(HttpRequest {
@@ -142,11 +139,7 @@ async fn reqwest_driver_5xx_returns_ok_response() {
 
 #[tokio::test]
 async fn reqwest_driver_429_with_retry_after_integer_seconds() {
-    let addr = spawn_http_server(
-        "HTTP/1.1 429 Too Many Requests",
-        &[("Retry-After", "7")],
-        b"",
-    );
+    let addr = spawn_http_server("HTTP/1.1 429 Too Many Requests", &[("Retry-After", "7")], b"");
     let driver = ReqwestHttpDriver::new().unwrap();
     let err = driver
         .execute(HttpRequest {
@@ -275,9 +268,7 @@ async fn reqwest_driver_429_with_retry_after_http_date() {
         .await
         .expect_err("429 HTTP-date 必须接入生产 execute 路径");
     match error {
-        TransportError::RateLimited {
-            retry_after: Some(delay),
-        } => {
+        TransportError::RateLimited { retry_after: Some(delay) } => {
             assert!(
                 (Duration::from_secs(55)..=Duration::from_secs(60)).contains(&delay),
                 "HTTP-date 应映射为接近 60 秒的延迟，实际：{delay:?}"
@@ -308,11 +299,8 @@ fn retry_after_parser_supports_delay_seconds_and_http_date() {
 
 #[tokio::test]
 async fn reqwest_driver_429_without_or_invalid_retry_after() {
-    let addr = spawn_http_server(
-        "HTTP/1.1 429 Too Many Requests",
-        &[("Retry-After", "not-an-int")],
-        b"",
-    );
+    let addr =
+        spawn_http_server("HTTP/1.1 429 Too Many Requests", &[("Retry-After", "not-an-int")], b"");
     let driver = ReqwestHttpDriver::new().unwrap();
     let err = driver
         .execute(HttpRequest {
@@ -342,10 +330,7 @@ async fn reqwest_driver_429_no_retry_after_header() {
         })
         .await
         .unwrap_err();
-    assert!(matches!(
-        err,
-        TransportError::RateLimited { retry_after: None }
-    ));
+    assert!(matches!(err, TransportError::RateLimited { retry_after: None }));
 }
 
 #[tokio::test]
@@ -372,9 +357,7 @@ async fn spawn_raw_response(
 ) -> (HttpRequest, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("应能绑定回环端口");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("应能绑定回环端口");
     let addr = listener.local_addr().expect("应取得回环地址");
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.expect("应接受客户端连接");
@@ -397,9 +380,7 @@ async fn spawn_raw_response(
 
 fn direct_driver(timeout: Duration) -> ReqwestHttpDriver {
     ReqwestHttpDriver::from_config(
-        HttpDriverConfig::new()
-            .with_ignore_env_proxy(true)
-            .with_timeout(Some(timeout)),
+        HttpDriverConfig::new().with_ignore_env_proxy(true).with_timeout(Some(timeout)),
     )
     .expect("应能构造回环测试驱动")
 }
@@ -412,26 +393,15 @@ const URL_TOKEN: &str = "loopback-test-token";
 fn url_with_credentials(url: &str) -> String {
     let mut url = reqwest::Url::parse(url).expect("回环 URL 应可解析");
     url.set_username(URL_USERNAME).expect("应能设置测试用户名");
-    url.set_password(Some(URL_PASSWORD))
-        .expect("应能设置测试口令");
+    url.set_password(Some(URL_PASSWORD)).expect("应能设置测试口令");
     url.set_path(URL_PATH);
     url.query_pairs_mut().append_pair("token", URL_TOKEN);
     url.into()
 }
 
 fn assert_error_redacts_url(error: &TransportError) {
-    for (format, rendered) in [
-        ("Display", error.to_string()),
-        ("Debug", format!("{error:?}")),
-    ] {
-        for marker in [
-            "http://",
-            URL_USERNAME,
-            URL_PASSWORD,
-            URL_PATH,
-            "token=",
-            URL_TOKEN,
-        ] {
+    for (format, rendered) in [("Display", error.to_string()), ("Debug", format!("{error:?}"))] {
+        for marker in ["http://", URL_USERNAME, URL_PASSWORD, URL_PATH, "token=", URL_TOKEN] {
             assert!(
                 !rendered.contains(marker),
                 "{format} 不得包含请求 URL 或其凭据（命中 {marker}）"
@@ -465,10 +435,7 @@ async fn two_phase_response_exposes_503_before_truncated_body() {
         .read_body()
         .await
         .expect_err("显式读取截断体应报告错误");
-    assert!(
-        matches!(error, TransportError::BodyRead(_)),
-        "截断应报告读体错误，实际为 {error:?}"
-    );
+    assert!(matches!(error, TransportError::BodyRead(_)), "截断应报告读体错误，实际为 {error:?}");
     assert!(!error.is_connect_failure(), "截断属于读体阶段");
     assert_error_redacts_url(&error);
     server.await.expect("服务端应已发送截断响应");
@@ -481,10 +448,8 @@ async fn two_phase_response_reads_429_json() {
         Duration::ZERO,
     )
     .await;
-    let pending = direct_driver(Duration::from_secs(3))
-        .send_head(request)
-        .await
-        .expect("应交付 429 响应头");
+    let pending =
+        direct_driver(Duration::from_secs(3)).send_head(request).await.expect("应交付 429 响应头");
     assert_eq!(pending.status(), 429, "应保留 HTTP 429 状态");
     assert_eq!(
         pending.header_bytes("Content-Type"),
@@ -507,14 +472,8 @@ async fn two_phase_response_uses_original_request_deadline() {
     let pending = driver.send_head(request).await.expect("头应在截止前到达");
     server.await.expect("服务端应已连同响应头发出完整响应体");
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let error = pending
-        .read_body()
-        .await
-        .expect_err("原截止时间已到，即使响应体已发出也应超时");
-    assert!(
-        matches!(error, TransportError::BodyTimeout),
-        "超时应归于读体阶段，实际为 {error:?}"
-    );
+    let error = pending.read_body().await.expect_err("原截止时间已到，即使响应体已发出也应超时");
+    assert!(matches!(error, TransportError::BodyTimeout), "超时应归于读体阶段，实际为 {error:?}");
     assert!(!error.is_connect_failure(), "原请求预算耗尽属于读体超时");
 }
 
@@ -538,27 +497,16 @@ async fn two_phase_response_preserves_non_utf8_first_header() {
         Some(b"\xff".as_slice()),
         "首个 Location 含非 UTF-8 字节时必须返回原始首值"
     );
-    let locations: Vec<_> = pending
-        .headers()
-        .filter(|(name, _)| *name == "location")
-        .map(|(_, value)| value)
-        .collect();
-    assert_eq!(
-        locations,
-        [b"\xff".as_slice(), b"/valid".as_slice()],
-        "同名头应保留服务端发送顺序"
-    );
+    let locations: Vec<_> =
+        pending.headers().filter(|(name, _)| *name == "location").map(|(_, value)| value).collect();
+    assert_eq!(locations, [b"\xff".as_slice(), b"/valid".as_slice()], "同名头应保留服务端发送顺序");
     let response = pending.read_response().await.expect("应能读取完整响应");
     assert_eq!(
         response.header_bytes("Location"),
         Some(b"\xff".as_slice()),
         "完整响应也必须保留 Location 的原始首值"
     );
-    assert_eq!(
-        response.header_bytes("missing"),
-        None,
-        "缺失的头应返回 None"
-    );
+    assert_eq!(response.header_bytes("missing"), None, "缺失的头应返回 None");
     server.await.expect("服务端应已发送 302 响应");
 }
 
@@ -567,9 +515,7 @@ async fn two_phase_response_applies_default_and_per_read_body_limits() {
     const RESPONSE: &[u8] =
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n";
     let driver = ReqwestHttpDriver::from_config(
-        HttpDriverConfig::new()
-            .with_ignore_env_proxy(true)
-            .with_limits(3, 1024),
+        HttpDriverConfig::new().with_ignore_env_proxy(true).with_limits(3, 1024),
     )
     .expect("应能构造默认响应体上限为 3 字节的驱动");
 
@@ -584,11 +530,7 @@ async fn two_phase_response_applies_default_and_per_read_body_limits() {
     assert!(
         matches!(
             error,
-            TransportError::PayloadTooLarge {
-                kind: "response_body",
-                limit: 3,
-                got: 4
-            }
+            TransportError::PayloadTooLarge { kind: "response_body", limit: 3, got: 4 }
         ),
         "应按默认上限拒绝，实际为 {error:?}"
     );
@@ -606,11 +548,8 @@ async fn two_phase_response_applies_default_and_per_read_body_limits() {
     assert_eq!(body.as_ref(), b"abcd", "应完整读取分块响应体");
     server.await.expect("服务端应已发送分块响应");
 
-    let (request, server) = spawn_raw_response(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n",
-        Duration::ZERO,
-    )
-    .await;
+    let (request, server) =
+        spawn_raw_response(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n", Duration::ZERO).await;
     let error = driver
         .send_head(request)
         .await
@@ -621,11 +560,7 @@ async fn two_phase_response_applies_default_and_per_read_body_limits() {
     assert!(
         matches!(
             error,
-            TransportError::PayloadTooLarge {
-                kind: "response_body",
-                limit: 0,
-                got: 4
-            }
+            TransportError::PayloadTooLarge { kind: "response_body", limit: 0, got: 4 }
         ),
         "应报告预检超限，实际为 {error:?}"
     );
@@ -655,20 +590,14 @@ async fn two_phase_response_rejects_chunked_body_with_stricter_limits() {
     const RESPONSE: &[u8] =
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n";
     let driver = ReqwestHttpDriver::from_config(
-        HttpDriverConfig::new()
-            .with_ignore_env_proxy(true)
-            .with_limits(4, 1024),
+        HttpDriverConfig::new().with_ignore_env_proxy(true).with_limits(4, 1024),
     )
     .expect("应能构造默认接受 4 字节响应体的驱动");
 
     for override_limit in [0, 2] {
         let (request, server) = spawn_raw_response(RESPONSE, Duration::ZERO).await;
         let pending = driver.send_head(request).await.expect("应读到分块响应头");
-        assert_eq!(
-            pending.header_bytes("Content-Length"),
-            None,
-            "夹具必须走分块读取路径"
-        );
+        assert_eq!(pending.header_bytes("Content-Length"), None, "夹具必须走分块读取路径");
         let error = pending
             .read_body_with_limit(override_limit)
             .await
@@ -697,16 +626,10 @@ async fn two_phase_connect_failure_distinguishes_refusal_from_header_timeout() {
         })
         .await
         .expect_err("无监听端口应拒绝 TCP 连接");
-    assert!(
-        matches!(error, TransportError::Io(_)),
-        "拒绝连接仍映射为 Io"
-    );
+    assert!(matches!(error, TransportError::Io(_)), "拒绝连接仍映射为 Io");
     assert!(error.is_connect_failure(), "连接拒绝应归于连接阶段");
     assert_error_redacts_url(&error);
-    assert!(
-        TransportError::ConnectTimeout.is_connect_failure(),
-        "ConnectTimeout 应归于连接阶段"
-    );
+    assert!(TransportError::ConnectTimeout.is_connect_failure(), "ConnectTimeout 应归于连接阶段");
 
     let (request, server) =
         spawn_raw_response(b"HTTP/1.1 204 No Content\r\n\r\n", Duration::from_secs(5)).await;
@@ -727,14 +650,8 @@ async fn two_phase_disconnect_before_headers_is_not_a_connect_failure() {
         .await
         .expect_err("对端收到请求后关闭连接应导致读头失败");
     server.await.expect("服务端应在收到请求后关闭连接");
-    assert!(
-        matches!(error, TransportError::Io(_)),
-        "发头前断连应报告 Io，实际为 {error:?}"
-    );
-    assert!(
-        !error.is_connect_failure(),
-        "收到请求后的断连发生在连接建立之后"
-    );
+    assert!(matches!(error, TransportError::Io(_)), "发头前断连应报告 Io，实际为 {error:?}");
+    assert!(!error.is_connect_failure(), "收到请求后的断连发生在连接建立之后");
 }
 
 #[tokio::test]
@@ -757,10 +674,7 @@ async fn reqwest_driver_read_timeout() {
         })
         .await
         .expect_err("stalling server must not succeed");
-    assert!(
-        matches!(err, TransportError::ReadTimeout),
-        "实际错误：{err:?}"
-    );
+    assert!(matches!(err, TransportError::ReadTimeout), "实际错误：{err:?}");
 }
 
 #[tokio::test]

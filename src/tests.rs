@@ -53,11 +53,8 @@ fn with_tls_custom_ca_missing_and_valid() {
     // 源码内固定 PEM fixture 验证正向路径，不依赖发行版 CA 安装位置。
     {
         let path = dir.join("ca.pem");
-        std::fs::write(
-            &path,
-            include_bytes!("../tests/fixtures/test-ca.pem.fixture"),
-        )
-        .expect("可写入固定 CA fixture");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/test-ca.pem.fixture"))
+            .expect("可写入固定 CA fixture");
         let _ = ReqwestHttpDriver::with_tls(TlsConfig::custom_ca(&path)).expect("有效 CA");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -72,10 +69,7 @@ fn with_tls_custom_ca_pem_accepts_valid_roots_and_redacts_debug() {
     assert!(!tls.is_insecure());
     assert_eq!(
         debug,
-        format!(
-            "TlsConfig {{ mode: CustomCaPem {{ bytes: {} }}, sni: true }}",
-            pem.len() * 2
-        )
+        format!("TlsConfig {{ mode: CustomCaPem {{ bytes: {} }}, sni: true }}", pem.len() * 2)
     );
     ReqwestHttpDriver::with_tls(tls).expect("有效 PEM 证书包可加入根证书库");
 }
@@ -92,10 +86,7 @@ fn with_tls_custom_ca_pem_rejects_missing_or_invalid_certificates() {
     ] {
         let error = ReqwestHttpDriver::with_tls(TlsConfig::custom_ca_pem(pem))
             .expect_err("无效 PEM 必须导致驱动构建失败");
-        assert!(matches!(
-            error,
-            TransportError::ProtocolViolation(_) | TransportError::Io(_)
-        ));
+        assert!(matches!(error, TransportError::ProtocolViolation(_) | TransportError::Io(_)));
     }
 }
 
@@ -116,11 +107,7 @@ fn with_proxy_and_builder_combo() {
         1024,
         1024,
         Some(TlsConfig::system_roots()),
-        Some(ProxyConfig::with_auth(
-            "http://127.0.0.1:9",
-            "u",
-            format!("{}{}", "p", "w"),
-        )),
+        Some(ProxyConfig::with_auth("http://127.0.0.1:9", "u", format!("{}{}", "p", "w"))),
     )
     .expect("builder combo");
 }
@@ -139,18 +126,11 @@ fn request_builder_marks_authorization_sensitive() {
             body: None,
         })
         .expect("请求头应可构造");
-    let values: Vec<_> = request
-        .headers()
-        .get_all(reqwest::header::AUTHORIZATION)
-        .iter()
-        .collect();
+    let values: Vec<_> = request.headers().get_all(reqwest::header::AUTHORIZATION).iter().collect();
     assert_eq!(values.len(), 2, "重复的 Authorization 头应按原顺序追加");
     assert_eq!(values[0].as_bytes(), b"Bearer first", "应保留首值");
     assert_eq!(values[1].as_bytes(), b"Bearer second", "应保留次值");
-    assert!(
-        values.iter().all(|value| value.is_sensitive()),
-        "所有 Authorization 值都应标记为敏感"
-    );
+    assert!(values.iter().all(|value| value.is_sensitive()), "所有 Authorization 值都应标记为敏感");
 }
 
 #[test]
@@ -163,37 +143,22 @@ fn private_reqwest_mappers_cover_builder_and_io_branches() {
             .expect_err("非法 header 必须产生 reqwest 错误")
     };
 
-    assert!(matches!(
-        map_reqwest_error(invalid_header()),
-        TransportError::ProtocolViolation(_)
-    ));
-    assert!(matches!(
-        map_client_build_error(invalid_header()),
-        TransportError::Io(_)
-    ));
+    assert!(matches!(map_reqwest_error(invalid_header()), TransportError::ProtocolViolation(_)));
+    assert!(matches!(map_client_build_error(invalid_header()), TransportError::Io(_)));
 }
 
 #[test]
 fn private_reqwest_timeout_classifier_is_deterministic() {
     assert!(matches!(
-        classify_reqwest_timeout(ReqwestErrorFlags {
-            is_timeout: true,
-            is_connect: true,
-        }),
+        classify_reqwest_timeout(ReqwestErrorFlags { is_timeout: true, is_connect: true }),
         Some(TransportError::ConnectTimeout)
     ));
     assert!(matches!(
-        classify_reqwest_timeout(ReqwestErrorFlags {
-            is_timeout: true,
-            is_connect: false,
-        }),
+        classify_reqwest_timeout(ReqwestErrorFlags { is_timeout: true, is_connect: false }),
         Some(TransportError::ReadTimeout)
     ));
-    assert!(classify_reqwest_timeout(ReqwestErrorFlags {
-        is_timeout: false,
-        is_connect: true,
-    })
-    .is_none());
+    assert!(classify_reqwest_timeout(ReqwestErrorFlags { is_timeout: false, is_connect: true })
+        .is_none());
 }
 
 #[cfg(feature = "ws")]
@@ -210,9 +175,7 @@ fn private_tungstenite_mapper_covers_error_variants() {
         TransportError::ConnectionClosed { clean: true }
     ));
     assert!(matches!(
-        map_tungstenite_error(Error::Io(std::io::Error::from(
-            std::io::ErrorKind::UnexpectedEof
-        ))),
+        map_tungstenite_error(Error::Io(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))),
         TransportError::ConnectionClosed { clean: false }
     ));
     assert!(matches!(

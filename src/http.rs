@@ -187,11 +187,7 @@ impl ReqwestHttpDriver {
     ///
     /// 当底层 `reqwest::Client` 构建失败时返回 [`TransportError`]。
     pub fn with_timeout(timeout: Option<Duration>) -> Result<Self, TransportError> {
-        Self::with_limits(
-            timeout,
-            DEFAULT_MAX_RESPONSE_BODY_BYTES,
-            DEFAULT_MAX_REQUEST_BODY_BYTES,
-        )
+        Self::with_limits(timeout, DEFAULT_MAX_RESPONSE_BODY_BYTES, DEFAULT_MAX_REQUEST_BODY_BYTES)
     }
 
     /// 完整限制构造。
@@ -206,13 +202,7 @@ impl ReqwestHttpDriver {
         max_response_body_bytes: usize,
         max_request_body_bytes: usize,
     ) -> Result<Self, TransportError> {
-        Self::builder(
-            timeout,
-            max_response_body_bytes,
-            max_request_body_bytes,
-            None,
-            None,
-        )
+        Self::builder(timeout, max_response_body_bytes, max_request_body_bytes, None, None)
     }
 
     /// 带 TLS 配置。
@@ -259,15 +249,8 @@ impl ReqwestHttpDriver {
         request: HttpRequest,
     ) -> Result<PendingHttpResponse, TransportError> {
         let request = self.build_request(request)?;
-        let response = self
-            .client
-            .execute(request)
-            .await
-            .map_err(map_reqwest_error)?;
-        Ok(PendingHttpResponse::new(
-            response,
-            self.max_response_body_bytes,
-        ))
+        let response = self.client.execute(request).await.map_err(map_reqwest_error)?;
+        Ok(PendingHttpResponse::new(response, self.max_response_body_bytes))
     }
 
     /// 执行请求并返回详细响应，可为本次请求指定响应体上限（字节）。
@@ -289,10 +272,7 @@ impl ReqwestHttpDriver {
     ) -> Result<HttpDetailedResponse, TransportError> {
         self.send_head(request)
             .await?
-            .into_legacy_response(
-                HeaderCapture::CollectIncludingRateLimited,
-                max_response_bytes,
-            )
+            .into_legacy_response(HeaderCapture::CollectIncludingRateLimited, max_response_bytes)
             .await
     }
 
@@ -313,10 +293,7 @@ impl ReqwestHttpDriver {
         let response = self.send_head(request).await?;
         let raw_retry_after = response.retry_after_raw().map(Bytes::copy_from_slice);
         let detailed = response
-            .into_legacy_response(
-                HeaderCapture::CollectIncludingRateLimited,
-                max_response_bytes,
-            )
+            .into_legacy_response(HeaderCapture::CollectIncludingRateLimited, max_response_bytes)
             .await?;
         Ok((detailed, raw_retry_after))
     }
@@ -367,10 +344,8 @@ pub(crate) struct ReqwestErrorFlags {
 /// 将请求构建、连接、发送或读头阶段的 reqwest 错误映射为 [`TransportError`]。
 pub(crate) fn map_reqwest_error(error: reqwest::Error) -> TransportError {
     let error = error.without_url();
-    let flags = ReqwestErrorFlags {
-        is_timeout: error.is_timeout(),
-        is_connect: error.is_connect(),
-    };
+    let flags =
+        ReqwestErrorFlags { is_timeout: error.is_timeout(), is_connect: error.is_connect() };
     if let Some(timeout) = classify_reqwest_timeout(flags) {
         timeout
     } else if error.is_builder() {
@@ -404,9 +379,6 @@ impl HttpDriver for ReqwestHttpDriver {
         &self,
         request: HttpRequest,
     ) -> Result<HttpDetailedResponse, TransportError> {
-        self.send_head(request)
-            .await?
-            .into_legacy_response(HeaderCapture::Collect, None)
-            .await
+        self.send_head(request).await?.into_legacy_response(HeaderCapture::Collect, None).await
     }
 }

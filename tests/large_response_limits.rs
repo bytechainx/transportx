@@ -4,11 +4,7 @@
 // [POS]: 补齐 64 MiB 体限回归测试。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "集成测试夹具允许直接解包"
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "集成测试夹具允许直接解包")]
 
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,10 +25,7 @@ async fn start_response(listener: TcpListener, headers: &str) -> TcpStream {
     let mut line = String::new();
     loop {
         line.clear();
-        assert!(
-            stream.read_line(&mut line).await.unwrap() > 0,
-            "请求在头部结束前关闭"
-        );
+        assert!(stream.read_line(&mut line).await.unwrap() > 0, "请求在头部结束前关闭");
         if line == "\r\n" {
             break;
         }
@@ -85,11 +78,8 @@ async fn chunked_64_mib_plus_one_closes_connection_before_tail() {
     let request = request_to(&listener);
     let written = AtomicUsize::new(0);
     let server = async {
-        let mut stream = start_response(
-            listener,
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
-        )
-        .await;
+        let mut stream =
+            start_response(listener, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").await;
         for _ in 0..LIMIT / BLOCK.len() {
             write_chunk(&mut stream, &BLOCK, &written).await.unwrap();
         }
@@ -112,10 +102,7 @@ async fn chunked_64_mib_plus_one_closes_connection_before_tail() {
         let mut remaining = PLANNED_BYTES - LIMIT - 1;
         while remaining > 0 {
             let len = remaining.min(BLOCK.len());
-            if write_chunk(&mut stream, &BLOCK[..len], &written)
-                .await
-                .is_err()
-            {
+            if write_chunk(&mut stream, &BLOCK[..len], &written).await.is_err() {
                 return;
             }
             remaining -= len;
@@ -124,11 +111,10 @@ async fn chunked_64_mib_plus_one_closes_connection_before_tail() {
     };
 
     let driver = limited_driver();
-    let (response, ()) = timeout(TEST_TIMEOUT, async {
-        tokio::join!(driver.execute(request), server)
-    })
-    .await
-    .expect("服务端应在发送结束块之前观察到客户端关闭连接");
+    let (response, ()) =
+        timeout(TEST_TIMEOUT, async { tokio::join!(driver.execute(request), server) })
+            .await
+            .expect("服务端应在发送结束块之前观察到客户端关闭连接");
     assert_one_byte_over(&response.expect_err("越界的分块响应应被拒绝"));
     assert_eq!(
         written.load(Ordering::Relaxed),
@@ -152,10 +138,9 @@ async fn content_length_64_mib_plus_one_is_rejected_without_body() {
     };
 
     let driver = limited_driver();
-    let (response, ()) = timeout(TEST_TIMEOUT, async {
-        tokio::join!(driver.execute(request), server)
-    })
-    .await
-    .expect("客户端应仅读取响应头便返回超限错误");
+    let (response, ()) =
+        timeout(TEST_TIMEOUT, async { tokio::join!(driver.execute(request), server) })
+            .await
+            .expect("客户端应仅读取响应头便返回超限错误");
     assert_one_byte_over(&response.expect_err("声明长度超限的响应应被拒绝"));
 }

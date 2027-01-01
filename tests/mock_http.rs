@@ -14,32 +14,21 @@ use std::time::Duration;
 use transportx::{HttpDriver, HttpRequest, HttpResponse, MockHttpTransport, TransportError};
 
 fn get_request(url: &str) -> HttpRequest {
-    HttpRequest {
-        method: "GET".into(),
-        url: url.into(),
-        headers: Vec::new(),
-        body: None,
-    }
+    HttpRequest { method: "GET".into(), url: url.into(), headers: Vec::new(), body: None }
 }
 
 #[tokio::test]
 async fn driver_get_returns_preset_response() {
     let driver = MockHttpTransport::new();
     driver.set_get("https://api/ping", Bytes::from_static(b"{}"));
-    let response = driver
-        .execute(get_request("https://api/ping"))
-        .await
-        .unwrap();
+    let response = driver.execute(get_request("https://api/ping")).await.unwrap();
     assert_eq!(response.body, Bytes::from_static(b"{}"));
 }
 
 #[tokio::test]
 async fn driver_missing_url_returns_protocol_violation() {
     let driver = MockHttpTransport::new();
-    let err = driver
-        .execute(get_request("https://api/nope"))
-        .await
-        .unwrap_err();
+    let err = driver.execute(get_request("https://api/nope")).await.unwrap_err();
     match err {
         TransportError::ProtocolViolation(msg) => {
             assert!(msg.contains("missing"), "应说明响应缺失: {msg}");
@@ -70,10 +59,7 @@ async fn set_get_overwrites_previous_response() {
     let driver = MockHttpTransport::new();
     driver.set_get("u", Bytes::from_static(b"a"));
     driver.set_get("u", Bytes::from_static(b"b"));
-    assert_eq!(
-        driver.execute(get_request("u")).await.unwrap().body,
-        Bytes::from_static(b"b")
-    );
+    assert_eq!(driver.execute(get_request("u")).await.unwrap().body, Bytes::from_static(b"b"));
 }
 
 #[tokio::test]
@@ -98,10 +84,7 @@ async fn get_and_post_are_isolated() {
     let driver = MockHttpTransport::new();
     driver.set_get("u", Bytes::from_static(b"g"));
     driver.set_post("u", Bytes::from_static(b"p"));
-    assert_eq!(
-        driver.execute(get_request("u")).await.unwrap().body,
-        Bytes::from_static(b"g")
-    );
+    assert_eq!(driver.execute(get_request("u")).await.unwrap().body, Bytes::from_static(b"g"));
     let response = driver
         .execute(HttpRequest {
             method: "POST".into(),
@@ -118,21 +101,12 @@ async fn get_and_post_are_isolated() {
 fn transport_error_keeps_reconnect_semantics() {
     let err = TransportError::ConnectionClosed { clean: false };
     assert_eq!(err.to_string(), "connection closed (false)");
-    let err = TransportError::RateLimited {
-        retry_after: Some(Duration::from_secs(2)),
-    };
+    let err = TransportError::RateLimited { retry_after: Some(Duration::from_secs(2)) };
     assert!(err.to_string().contains("2s"));
-    assert_eq!(
-        TransportError::ConnectTimeout.to_string(),
-        "connect timeout"
-    );
+    assert_eq!(TransportError::ConnectTimeout.to_string(), "connect timeout");
     assert_eq!(TransportError::ReadTimeout.to_string(), "read timeout");
-    assert!(TransportError::ProtocolViolation("bad".into())
-        .to_string()
-        .contains("bad"));
-    assert!(TransportError::Io(Box::new(std::io::Error::other("x")))
-        .to_string()
-        .contains('x'));
+    assert!(TransportError::ProtocolViolation("bad".into()).to_string().contains("bad"));
+    assert!(TransportError::Io(Box::new(std::io::Error::other("x"))).to_string().contains('x'));
 }
 
 #[test]
@@ -145,10 +119,7 @@ fn request_headers_are_part_of_the_boundary() {
     };
     assert_eq!(request.headers[0].0, "X-Token");
     assert_eq!(request.body.as_ref().unwrap().as_ref(), b"{}");
-    let response = HttpResponse {
-        status: 200,
-        body: Bytes::from_static(b"x"),
-    };
+    let response = HttpResponse { status: 200, body: Bytes::from_static(b"x") };
     assert_eq!(response, response.clone());
     let _ = format!("{request:?}{response:?}");
 }
@@ -157,10 +128,7 @@ fn request_headers_are_part_of_the_boundary() {
 async fn mock_http_driver_returns_transport_response() {
     let driver = MockHttpTransport::new();
     driver.set_get("https://api/ping", Bytes::from_static(b"{}"));
-    let response = driver
-        .execute(get_request("https://api/ping"))
-        .await
-        .unwrap();
+    let response = driver.execute(get_request("https://api/ping")).await.unwrap();
     assert_eq!(response.status, 200);
     assert_eq!(response.body, Bytes::from_static(b"{}"));
 }

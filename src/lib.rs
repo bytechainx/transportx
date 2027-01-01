@@ -162,9 +162,9 @@ impl TransportError {
     pub fn is_connect_failure(&self) -> bool {
         match self {
             Self::ConnectTimeout => true,
-            Self::Io(source) => source
-                .downcast_ref::<reqwest::Error>()
-                .is_some_and(reqwest::Error::is_connect),
+            Self::Io(source) => {
+                source.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect)
+            }
             _ => false,
         }
     }
@@ -265,19 +265,13 @@ impl HttpDetailedResponse {
     /// 按大小写无关方式读取首个同名响应头值。
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
     /// 转换为仅包含 `status` 与 `body` 的 [`HttpResponse`]。
     #[must_use]
     pub fn into_response(self) -> HttpResponse {
-        HttpResponse {
-            status: self.status,
-            body: self.body,
-        }
+        HttpResponse { status: self.status, body: self.body }
     }
 }
 
@@ -451,14 +445,12 @@ impl HttpDriver for MockHttpTransport {
                 )));
             }
         };
-        response
-            .map(|body| HttpResponse { status: 200, body })
-            .ok_or_else(|| {
-                TransportError::ProtocolViolation(format!(
-                    "mock response missing for {} {}",
-                    request.method, request.url
-                ))
-            })
+        response.map(|body| HttpResponse { status: 200, body }).ok_or_else(|| {
+            TransportError::ProtocolViolation(format!(
+                "mock response missing for {} {}",
+                request.method, request.url
+            ))
+        })
     }
 }
 

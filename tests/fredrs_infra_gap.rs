@@ -73,11 +73,7 @@ fn spawn_single_response_server(
         for (k, v) in headers {
             let _ = write!(response, "{k}: {v}\r\n");
         }
-        let _ = write!(
-            response,
-            "Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
+        let _ = write!(response, "Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         let _ = stream.write_all(response.as_bytes());
         let _ = stream.write_all(&body);
     });
@@ -144,10 +140,7 @@ fn socks5_and_socks5h_proxy_behavior_respects_socks_feature() {
 
         #[cfg(feature = "socks")]
         {
-            assert!(
-                proxy_res.is_ok(),
-                "启用 socks feature 后应放行 {url}，实际：{proxy_res:?}"
-            );
+            assert!(proxy_res.is_ok(), "启用 socks feature 后应放行 {url}，实际：{proxy_res:?}");
             assert!(
                 driver_res.is_ok(),
                 "启用 socks feature 后驱动应支持 {url}，实际：{driver_res:?}"
@@ -167,10 +160,7 @@ fn socks5_and_socks5h_proxy_behavior_respects_socks_feature() {
     // 不支持的 scheme 与缺 host 的代理 URL 在任何 feature 下都必须 fail-closed
     for bad in ["ftp://127.0.0.1:21", "socks5://", "not-a-url"] {
         let err = build_reqwest_proxy(&ProxyConfig::new(bad)).expect_err("非法代理必须拒绝");
-        assert!(
-            matches!(err, TransportError::ProtocolViolation(_)),
-            "bad={bad} 实际错误：{err:?}"
-        );
+        assert!(matches!(err, TransportError::ProtocolViolation(_)), "bad={bad} 实际错误：{err:?}");
     }
 }
 
@@ -180,11 +170,8 @@ async fn ignore_env_proxy_blocks_implicit_http_proxy_env() {
 
     let proxy_addr =
         spawn_single_response_server("HTTP/1.1 200 OK".into(), Vec::new(), b"from-proxy".to_vec());
-    let direct_addr = spawn_single_response_server(
-        "HTTP/1.1 200 OK".into(),
-        Vec::new(),
-        b"from-direct".to_vec(),
-    );
+    let direct_addr =
+        spawn_single_response_server("HTTP/1.1 200 OK".into(), Vec::new(), b"from-direct".to_vec());
     let proxy_url = format!("http://{proxy_addr}");
     let _env_guard = EnvVarGuard::set(&[
         ("HTTP_PROXY", Some(proxy_url.as_str())),
@@ -281,10 +268,7 @@ async fn connect_timeout_triggers_independently_of_total_timeout() {
 
 #[tokio::test]
 async fn redirect_policy_none_and_limited_behave_as_configured() {
-    assert_eq!(
-        RedirectPolicy::default(),
-        RedirectPolicy::Limited(DEFAULT_MAX_REDIRECTS)
-    );
+    assert_eq!(RedirectPolicy::default(), RedirectPolicy::Limited(DEFAULT_MAX_REDIRECTS));
 
     // 4 次请求：None(1) + Limited(2)(2) + Limited(0)(1)
     let addr = spawn_redirect_server(4);
@@ -400,9 +384,7 @@ async fn retry_after_429_and_503_parse_seconds_http_date_past_and_invalid() {
         .await
         .expect_err("429 HTTP-date 应映射为 RateLimited");
     match err {
-        TransportError::RateLimited {
-            retry_after: Some(delay),
-        } => assert!(
+        TransportError::RateLimited { retry_after: Some(delay) } => assert!(
             (Duration::from_secs(55)..=Duration::from_secs(60)).contains(&delay),
             "429 HTTP-date 延迟应在 55..=60s，实际：{delay:?}"
         ),
@@ -530,10 +512,7 @@ async fn response_headers_exposed_and_debug_redacts_sensitive_values() {
         "HTTP/1.1 200 OK".into(),
         vec![
             ("Content-Type".into(), "application/json".into()),
-            (
-                "Last-Modified".into(),
-                "Wed, 21 Oct 2015 07:28:00 GMT".into(),
-            ),
+            ("Last-Modified".into(), "Wed, 21 Oct 2015 07:28:00 GMT".into()),
             ("Set-Cookie".into(), "sid=top-secret-cookie".into()),
             ("X-Trace".into(), "trace-123".into()),
         ],
@@ -554,19 +533,13 @@ async fn response_headers_exposed_and_debug_redacts_sensitive_values() {
     assert_eq!(resp.status, 200);
     assert_eq!(resp.retry_after, None);
     assert_eq!(resp.header("content-type"), Some("application/json"));
-    assert_eq!(
-        resp.header("Last-Modified"),
-        Some("Wed, 21 Oct 2015 07:28:00 GMT")
-    );
+    assert_eq!(resp.header("Last-Modified"), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
     assert_eq!(resp.header("x-trace"), Some("trace-123"));
     assert_eq!(resp.header("x-missing"), None);
 
     let dbg = format!("{resp:?}");
     assert!(dbg.contains("***"), "Set-Cookie 必须脱敏：{dbg}");
-    assert!(
-        !dbg.contains("top-secret-cookie"),
-        "敏感响应头值不得进 Debug：{dbg}"
-    );
+    assert!(!dbg.contains("top-secret-cookie"), "敏感响应头值不得进 Debug：{dbg}");
     assert!(!dbg.contains("payload"), "响应体原文不得进 Debug：{dbg}");
     assert!(dbg.contains("20 bytes"), "应显示响应体长度：{dbg}");
 

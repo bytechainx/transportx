@@ -47,10 +47,7 @@ impl TungsteniteWsConnector {
 
     /// 自定义连接超时与单帧上限；`max_frame_bytes == 0` 关闭帧上限。
     pub const fn with_limits(connect_timeout: Duration, max_frame_bytes: usize) -> Self {
-        Self {
-            connect_timeout,
-            max_frame_bytes,
-        }
+        Self { connect_timeout, max_frame_bytes }
     }
 }
 
@@ -90,11 +87,7 @@ pub(crate) fn map_tungstenite_error(
         Error::Capacity(tokio_tungstenite::tungstenite::error::CapacityError::MessageTooLong {
             size,
             max_size,
-        }) => TransportError::PayloadTooLarge {
-            kind: "ws_message",
-            limit: max_size,
-            got: size,
-        },
+        }) => TransportError::PayloadTooLarge { kind: "ws_message", limit: max_size, got: size },
         other => TransportError::ProtocolViolation(other.to_string()),
     }
 }
@@ -122,10 +115,7 @@ impl WsConnector for TungsteniteWsConnector {
             .await
             .map_err(|_| TransportError::ConnectTimeout)?
             .map_err(map_tungstenite_error)?;
-        Ok(Box::new(TungsteniteWsConnection {
-            stream,
-            max_frame_bytes: self.max_frame_bytes,
-        }))
+        Ok(Box::new(TungsteniteWsConnection { stream, max_frame_bytes: self.max_frame_bytes }))
     }
 }
 
@@ -150,16 +140,10 @@ impl WsConnection for TungsteniteWsConnection {
 
     async fn send_frame(&mut self, frame: Bytes) -> Result<(), TransportError> {
         let frame = enforce_frame_limit(self.max_frame_bytes, frame)?;
-        self.stream
-            .send(Message::Binary(frame))
-            .await
-            .map_err(map_tungstenite_error)
+        self.stream.send(Message::Binary(frame)).await.map_err(map_tungstenite_error)
     }
 
     async fn close(&mut self) -> Result<(), TransportError> {
-        self.stream
-            .send(Message::Close(None))
-            .await
-            .map_err(map_tungstenite_error)
+        self.stream.send(Message::Close(None)).await.map_err(map_tungstenite_error)
     }
 }

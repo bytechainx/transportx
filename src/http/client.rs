@@ -97,9 +97,7 @@ fn add_pem_roots(mut builder: ClientBuilder, pem: &[u8]) -> Result<ClientBuilder
         .map_err(|_| TransportError::ProtocolViolation("invalid CA pem: not utf-8".into()))?;
     let certificates = Certificate::from_pem_bundle(pem).map_err(map_client_build_error)?;
     if certificates.is_empty() {
-        return Err(TransportError::ProtocolViolation(
-            "invalid CA pem: no certificates".into(),
-        ));
+        return Err(TransportError::ProtocolViolation("invalid CA pem: no certificates".into()));
     }
     for certificate in certificates {
         builder = builder.add_root_certificate(certificate);

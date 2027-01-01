@@ -47,10 +47,7 @@ fn retry_after_extreme_seconds() {
 #[test]
 fn retry_after_past_date_and_invalid() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    assert_eq!(
-        parse_retry_after_at("Thu, 01 Jan 1970 00:00:00 GMT", now),
-        Some(Duration::ZERO)
-    );
+    assert_eq!(parse_retry_after_at("Thu, 01 Jan 1970 00:00:00 GMT", now), Some(Duration::ZERO));
     assert_eq!(parse_retry_after_at("not-a-value", now), None);
     assert_eq!(parse_retry_after_at("", now), None);
     assert_eq!(parse_retry_after_at("   ", now), None);
@@ -93,10 +90,7 @@ fn invalid_url_debug_is_fail_closed() {
         body: None,
     };
     let debug = format!("{opaque:?}");
-    assert!(
-        !debug.contains("ops@example.com"),
-        "userinfo/host 不得泄漏: {debug}"
-    );
+    assert!(!debug.contains("ops@example.com"), "userinfo/host 不得泄漏: {debug}");
 }
 
 /// 边界：body 的 Debug 只显示长度，不显示内容。

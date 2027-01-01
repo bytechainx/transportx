@@ -51,9 +51,7 @@ use transportx::{TungsteniteWsConnector, WsConnector};
 /// 启动 loopback WebSocket 对端：先发 Ping + 文本，收到二进制后原样回显并关闭。
 #[cfg(feature = "ws")]
 async fn spawn_ws_peer() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("绑定本地端口");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("绑定本地端口");
     let addr = listener.local_addr().expect("读取本地地址");
     tokio::spawn(async move {
         let Ok((stream, _)) = listener.accept().await else {
@@ -80,12 +78,7 @@ async fn spawn_ws_peer() -> SocketAddr {
 }
 
 fn get_request(url: &str) -> HttpRequest {
-    HttpRequest {
-        method: "GET".into(),
-        url: url.into(),
-        headers: Vec::new(),
-        body: None,
-    }
+    HttpRequest { method: "GET".into(), url: url.into(), headers: Vec::new(), body: None }
 }
 
 /// `HttpDriver::execute`：命中预置响应返回 `HttpResponse`；未命中 fail-closed。
@@ -93,21 +86,13 @@ fn get_request(url: &str) -> HttpRequest {
 async fn http_driver_execute_returns_response_and_rejects_unknown() {
     let driver = MockHttpTransport::new();
     driver.set_get("https://api/ok", Bytes::from_static(b"{}"));
-    let response = driver
-        .execute(get_request("https://api/ok"))
-        .await
-        .expect("命中预置响应");
+    let response = driver.execute(get_request("https://api/ok")).await.expect("命中预置响应");
     assert_eq!(response.status, 200);
     assert_eq!(response.body, Bytes::from_static(b"{}"));
 
-    let error = driver
-        .execute(get_request("https://api/missing"))
-        .await
-        .expect_err("未预置 URL 必须拒绝");
-    assert!(
-        matches!(error, TransportError::ProtocolViolation(_)),
-        "实际错误：{error:?}"
-    );
+    let error =
+        driver.execute(get_request("https://api/missing")).await.expect_err("未预置 URL 必须拒绝");
+    assert!(matches!(error, TransportError::ProtocolViolation(_)), "实际错误：{error:?}");
 }
 
 /// `WsConnector::connect`：loopback 建连成功；非法 URL 拒绝为 `ProtocolViolation`。
@@ -116,20 +101,15 @@ async fn http_driver_execute_returns_response_and_rejects_unknown() {
 async fn ws_connector_connect_establishes_connection() {
     let addr = spawn_ws_peer().await;
     let connector = TungsteniteWsConnector::new();
-    let mut connection = connector
-        .connect(&format!("ws://{addr}/"))
-        .await
-        .expect("loopback 建连成功");
+    let mut connection =
+        connector.connect(&format!("ws://{addr}/")).await.expect("loopback 建连成功");
     let _ = connection.close().await;
 
     // `Box<dyn WsConnection>` 未实现 Debug，故不用 expect_err。
     let Err(error) = connector.connect("not-a-url").await else {
         panic!("非法 URL 必须拒绝");
     };
-    assert!(
-        matches!(error, TransportError::ProtocolViolation(_)),
-        "实际错误：{error:?}"
-    );
+    assert!(matches!(error, TransportError::ProtocolViolation(_)), "实际错误：{error:?}");
 }
 
 /// `WsConnection::next_frame`：跳过 Ping/Pong 控制帧，交付首个应用帧。
@@ -137,15 +117,9 @@ async fn ws_connector_connect_establishes_connection() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ws_connection_next_frame_skips_control_frames() {
     let addr = spawn_ws_peer().await;
-    let mut connection = TungsteniteWsConnector::new()
-        .connect(&format!("ws://{addr}/"))
-        .await
-        .expect("建连");
-    let first = connection
-        .next_frame()
-        .await
-        .expect("读取首帧")
-        .expect("应有应用帧");
+    let mut connection =
+        TungsteniteWsConnector::new().connect(&format!("ws://{addr}/")).await.expect("建连");
+    let first = connection.next_frame().await.expect("读取首帧").expect("应有应用帧");
     assert_eq!(first.as_ref(), b"greeting", "Ping 控制帧必须被跳过");
     let _ = connection.close().await;
 }
@@ -155,20 +129,11 @@ async fn ws_connection_next_frame_skips_control_frames() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ws_connection_send_frame_reaches_peer() {
     let addr = spawn_ws_peer().await;
-    let mut connection = TungsteniteWsConnector::new()
-        .connect(&format!("ws://{addr}/"))
-        .await
-        .expect("建连");
+    let mut connection =
+        TungsteniteWsConnector::new().connect(&format!("ws://{addr}/")).await.expect("建连");
     assert!(connection.next_frame().await.expect("读帧").is_some());
-    connection
-        .send_frame(Bytes::from_static(b"echo-me"))
-        .await
-        .expect("发送二进制帧");
-    let echoed = connection
-        .next_frame()
-        .await
-        .expect("读取回显")
-        .expect("回显帧");
+    connection.send_frame(Bytes::from_static(b"echo-me")).await.expect("发送二进制帧");
+    let echoed = connection.next_frame().await.expect("读取回显").expect("回显帧");
     assert_eq!(echoed.as_ref(), b"echo-me");
     let _ = connection.close().await;
 }
@@ -228,10 +193,7 @@ fn pool_checkout_lease_with_returns_object_on_drop() {
 #[test]
 fn parse_retry_after_at_handles_seconds_and_http_date() {
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    assert_eq!(
-        parse_retry_after_at("120", now),
-        Some(Duration::from_secs(120))
-    );
+    assert_eq!(parse_retry_after_at("120", now), Some(Duration::from_secs(120)));
     assert_eq!(
         parse_retry_after_at("  120  ", now),
         Some(Duration::from_secs(120)),
@@ -285,15 +247,9 @@ async fn mock_set_get_is_isolated_from_post() {
         headers: Vec::new(),
         body: Some(Bytes::from_static(b"ignored")),
     };
-    let error = driver
-        .execute(post)
-        .await
-        .expect_err("GET 预置不得被 POST 命中");
+    let error = driver.execute(post).await.expect_err("GET 预置不得被 POST 命中");
     assert!(matches!(error, TransportError::ProtocolViolation(_)));
 
-    let response = driver
-        .execute(get_request("https://api/resource"))
-        .await
-        .expect("GET 命中");
+    let response = driver.execute(get_request("https://api/resource")).await.expect("GET 命中");
     assert_eq!(response.body, Bytes::from_static(b"get-body"));
 }

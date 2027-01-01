@@ -20,10 +20,7 @@ pub struct PoolConfig {
 
 impl Default for PoolConfig {
     fn default() -> Self {
-        Self {
-            max_pool_size: 8,
-            max_idle: 4,
-        }
+        Self { max_pool_size: 8, max_idle: 4 }
     }
 }
 
@@ -31,10 +28,7 @@ impl PoolConfig {
     /// 构造。
     #[must_use]
     pub const fn new(max_pool_size: usize, max_idle: usize) -> Self {
-        Self {
-            max_pool_size,
-            max_idle,
-        }
+        Self { max_pool_size, max_idle }
     }
 
     /// 校验有界池配置。
@@ -134,9 +128,7 @@ impl<T> Drop for HttpClientLease<'_, T> {
 
 impl<T: std::fmt::Debug> std::fmt::Debug for HttpClientLease<'_, T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HttpClientLease")
-            .field("item", &self.item)
-            .finish_non_exhaustive()
+        f.debug_struct("HttpClientLease").field("item", &self.item).finish_non_exhaustive()
     }
 }
 
@@ -180,10 +172,7 @@ impl<T> HttpClientPool<T> {
     fn new_unchecked(config: PoolConfig) -> Self {
         Self {
             config,
-            state: Mutex::new(PoolState {
-                idle: Vec::new(),
-                checked_out: 0,
-            }),
+            state: Mutex::new(PoolState { idle: Vec::new(), checked_out: 0 }),
             cvar: Condvar::new(),
         }
     }
@@ -264,19 +253,14 @@ impl<T> HttpClientPool<T> {
         if g.checked_out < self.config.max_pool_size {
             g.checked_out += 1;
             drop(g);
-            let mut rollback = CheckoutPermitRollback {
-                pool: self,
-                armed: true,
-            };
+            let mut rollback = CheckoutPermitRollback { pool: self, armed: true };
             let item = factory()?;
             rollback.disarm();
             Ok(item)
         } else {
             // 池耗尽是资源临时不可用，不是协议违规：返回专用变体，
             // 让上层经 is_retryable() 做出正确的重试 / 熔断决策。
-            Err(TransportError::PoolExhausted {
-                limit: self.config.max_pool_size,
-            })
+            Err(TransportError::PoolExhausted { limit: self.config.max_pool_size })
         }
     }
 
@@ -293,10 +277,7 @@ impl<T> HttpClientPool<T> {
     where
         F: FnOnce() -> Result<T, TransportError>,
     {
-        self.checkout_with(factory).map(|item| HttpClientLease {
-            pool: self,
-            item: Some(item),
-        })
+        self.checkout_with(factory).map(|item| HttpClientLease { pool: self, item: Some(item) })
     }
 
     /// 兼容等待入口：限时等待 idle 对象（无 factory），返回对象需手动归还。
@@ -402,24 +383,14 @@ mod tests {
         use std::thread;
         let pool = Arc::new(HttpClientPool::new(PoolConfig::new(2, 2)));
         // zero timeout：首轮 left.is_zero
-        assert!(pool
-            .checkout_idle_timeout(Duration::ZERO)
-            .unwrap()
-            .is_none());
+        assert!(pool.checkout_idle_timeout(Duration::ZERO).unwrap().is_none());
         // 空 idle → wait_timeout 后超时
-        assert!(pool
-            .checkout_idle_timeout(Duration::from_millis(15))
-            .unwrap()
-            .is_none());
+        assert!(pool.checkout_idle_timeout(Duration::from_millis(15)).unwrap().is_none());
 
         // 确定性：先放入 idle，再超时等待应立即拿到
         let item = pool.checkout_with(|| Ok(7)).unwrap();
         pool.return_client(item);
-        assert_eq!(
-            pool.checkout_idle_timeout(Duration::from_millis(10))
-                .unwrap(),
-            Some(7)
-        );
+        assert_eq!(pool.checkout_idle_timeout(Duration::from_millis(10)).unwrap(), Some(7));
 
         // 后台 return_client 唤醒等待中的 checkout_idle_timeout
         let p2 = Arc::clone(&pool);
@@ -459,15 +430,9 @@ mod tests {
             .checkout_with(|| Err(TransportError::ProtocolViolation("factory boom".into())))
             .unwrap_err();
         assert!(matches!(err, TransportError::ProtocolViolation(_)));
-        assert_eq!(
-            pool.checked_out(),
-            0,
-            "factory Err must rollback checked_out"
-        );
+        assert_eq!(pool.checked_out(), 0, "factory Err must rollback checked_out");
         // 随后成功 checkout 证明槽位已释放
-        let item = pool
-            .checkout_with(|| Ok(99))
-            .expect("slot free after factory err");
+        let item = pool.checkout_with(|| Ok(99)).expect("slot free after factory err");
         assert_eq!(item, 99);
         assert_eq!(pool.checked_out(), 1);
         pool.return_client(item);
@@ -499,9 +464,7 @@ mod tests {
         }));
         assert_eq!(lease.into_inner(), Some(7));
         assert_eq!(pool.checked_out(), 0);
-        let next = pool
-            .checkout_lease_with(|| Ok(8))
-            .expect("锁中毒恢复后池仍可再次借出");
+        let next = pool.checkout_lease_with(|| Ok(8)).expect("锁中毒恢复后池仍可再次借出");
         assert_eq!(next.get(), Some(&8));
     }
 
@@ -513,15 +476,8 @@ mod tests {
             panic!("在 idle wait 前制造池锁中毒");
         }));
         assert!(pool.state.is_poisoned());
-        assert_eq!(
-            pool.checkout_idle_timeout(Duration::from_millis(1))
-                .unwrap(),
-            None
-        );
-        assert!(
-            !pool.state.is_poisoned(),
-            "Condvar 恢复后应清除 poison 标记"
-        );
+        assert_eq!(pool.checkout_idle_timeout(Duration::from_millis(1)).unwrap(), None);
+        assert!(!pool.state.is_poisoned(), "Condvar 恢复后应清除 poison 标记");
         let item = pool.checkout_with(|| Ok(9)).expect("恢复后仍可借出");
         pool.return_client(item);
     }
